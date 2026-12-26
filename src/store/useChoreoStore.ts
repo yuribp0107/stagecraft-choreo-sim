@@ -1,0 +1,667 @@
+import { create } from 'zustand';
+import { createDemoChoreography } from '../data/demoChoreography.ts';
+import { generateFormationPreset } from '../engine/formations.ts';
+import { getProjectDurationSec } from '../engine/motionEngine.ts';
+import { autoResolveCollisions } from '../validator/autoAvoidance.ts';
+import { validateChoreographyProject } from '../validator/schemaValidator.ts';
+import type {
+  AudioConfig,
+  BezierControlPoint,
+  ChoreographyProject,
+  EasingType,
+  FormationPresetType,
+  Keyframe,
+  Performer,
+  PerformerPose,
+  PlaybackRate,
+  SchemaValidationResult,
+  StageConfig,
+  StageViewMode,
+} from '../types/choreography.ts';
+
+const MAX_HISTORY = 50;
+
+export const PERFORMER_PALETTE = [
+  '#22D3EE',
+  '#F59E0B',
+  '#10B981',
+  '#FB7185',
+  '#38BDF8',
+  '#A3E635',
+  '#FB923C',
+  '#F472B6',
+  '#2DD4BF',
+  '#FACC15',
+] as const;
+
+export type OverlayKey =
+  | 'showGrid'
+  | 'showOnionSkin'
+  | 'showSafetyRings'
+  | 'showBezierHandles'
+  | 'metronomeEnabled';
+
+function cloneProject(project: ChoreographyProject): ChoreographyProject {
+  return JSON.parse(JSON.stringify(project)) as ChoreographyProject;
+}
+
+function pushPast(past: ChoreographyProject[], snapshot: ChoreographyProject): ChoreographyProject[] {
+  const next = [...past, cloneProject(snapshot)];
+  return next.length > MAX_HISTORY ? next.slice(next.length - MAX_HISTORY) : next;
+}
+
+function sortKeyframes(keyframes: Keyframe[]): Keyframe[] {
+  return [...keyframes].sort((a, b) => a.timeSec - b.timeSec);
+}
+
+function generateId(prefix: string): string {
+  return `${prefix}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export interface ChoreoStoreState {
+  project: ChoreographyProject;
+  past: ChoreographyProject[];
+  future: ChoreographyProject[];
+  currentTimeSec: number;
+  isPlaying: boolean;
+  playbackRate: PlaybackRate;
+  selectedKeyframeId: string;
+  selectedPerformerId: string | null;
+  viewMode: StageViewMode;
+  showGrid: boolean;
+  showOnionSkin: boolean;
+  showSafetyRings: boolean;
+  showBezierHandles: boolean;
+  metronomeEnabled: boolean;
+  historyTransactionActive: boolean;
+
+  // History actions
+  beginHistoryBatch: () => void;
+  endHistoryBatch: () => void;
+  undo: () => void;
+  redo: () => void;
+
+  // Transport & view actions
+  setCurrentTimeSec: (timeSec: number) => void;
+  setIsPlaying: (playing: boolean) => void;
+  setPlaybackRate: (rate: PlaybackRate) => void;
+  selectKeyframe: (id: string, syncPlayhead?: boolean) => void;
+  selectPerformer: (id: string | null) => void;
+  toggleViewMode: () => void;
+  setViewMode: (mode: StageViewMode) => void;
+  toggleOverlay: (key: OverlayKey) => void;
+
+  // Project config actions
+  updateProjectName: (name: string) => void;
+  updateStageConfig: (patch: Partial<StageConfig>) => void;
+  updateAudioConfig: (patch: Partial<AudioConfig>) => void;
+
+  // Performer CRUD
+  addPerformer: () => void;
+  updatePerformer: (id: string, patch: Partial<Omit<Performer, 'id'>>) => void;
+  removePerformer: (id: string) => void;
+
+  // Keyframe CRUD
+  addKeyframe: (timeSec?: number, name?: string) => void;
+  duplicateKeyframe: (id: string) => void;
+  reorderKeyframe: (id: string, direction: 'earlier' | 'later') => void;
+  renameKeyframe: (id: string, name: string) => void;
+  updateKeyframeTime: (id: string, newTimeSec: number) => void;
+  updateKeyframeEasing: (id: string, easing: EasingType) => void;
+  deleteKeyframe: (id: string) => void;
+
+  // Pose & Bezier actions
+  setPerformerPose: (
+    keyframeId: string,
+    performerId: string,
+    patch: Partial<PerformerPose>,
+    recordHistory?: boolean,
+  ) => void;
+  setControlPoint: (
+    keyframeId: string,
+    performerId: string,
+    controlPoint: BezierControlPoint | undefined,
+    recordHistory?: boolean,
+  ) => void;
+  clearAllControlPoints: (keyframeId?: string) => void;
+
+  // Engine / Validator integrations
+  applyFormationPreset: (preset: FormationPresetType, keyframeId?: string) => void;
+  applyAutoResolveCollisions: () => {
+    resolvedCollisionsCount: number;
+    remainingCollisionsCount: number;
+  };
+  exportProjectJson: () => string;
+  importProjectJson: (raw: string) => SchemaValidationResult;
+  resetToDemo: () => void;
+}
+
+const initialDemo = createDemoChoreography();
+
+export const useChoreoStore = create<ChoreoStoreState>((set, get) => ({
+  project: initialDemo,
+  past: [],
+  future: [],
+  currentTimeSec: 0,
+  isPlaying: false,
+  playbackRate: 1,
+  selectedKeyframeId: initialDemo.keyframes[0]?.id ?? 'kf-1',
+  selectedPerformerId: initialDemo.performers[0]?.id ?? null,
+  viewMode: 'audience',
+  showGrid: true,
+  showOnionSkin: true,
+  showSafetyRings: true,
+  showBezierHandles: true,
+  metronomeEnabled: false,
+  historyTransactionActive: false,
+
+  beginHistoryBatch: () => {
+    const state = get();
+    if (state.historyTransactionActive) return;
+    set({
+      past: pushPast(state.past, state.project),
+      future: [],
+      historyTransactionActive: true,
+    });
+  },
+
+  endHistoryBatch: () => {
+    if (!get().historyTransactionActive) return;
+    set({ historyTransactionActive: false });
+  },
+
+  undo: () => {
+    const state = get();
+    if (state.past.length === 0) return;
+    const previous = state.past[state.past.length - 1];
+    const nextPast = state.past.slice(0, -1);
+    const hasSelectedKf = previous.keyframes.some((k) => k.id === state.selectedKeyframeId);
+    const hasSelectedP = previous.performers.some((p) => p.id === state.selectedPerformerId);
+    set({
+      project: cloneProject(previous),
+      past: nextPast,
+      future: [cloneProject(state.project), ...state.future].slice(0, MAX_HISTORY),
+      selectedKeyframeId: hasSelectedKf
+        ? state.selectedKeyframeId
+        : (previous.keyframes[0]?.id ?? ''),
+      selectedPerformerId: hasSelectedP
+        ? state.selectedPerformerId
+        : (previous.performers[0]?.id ?? null),
+      historyTransactionActive: false,
+    });
+  },
+
+  redo: () => {
+    const state = get();
+    if (state.future.length === 0) return;
+    const next = state.future[0];
+    const remainingFuture = state.future.slice(1);
+    const hasSelectedKf = next.keyframes.some((k) => k.id === state.selectedKeyframeId);
+    const hasSelectedP = next.performers.some((p) => p.id === state.selectedPerformerId);
+    set({
+      project: cloneProject(next),
+      past: pushPast(state.past, state.project),
+      future: remainingFuture,
+      selectedKeyframeId: hasSelectedKf ? state.selectedKeyframeId : (next.keyframes[0]?.id ?? ''),
+      selectedPerformerId: hasSelectedP
+        ? state.selectedPerformerId
+        : (next.performers[0]?.id ?? null),
+      historyTransactionActive: false,
+    });
+  },
+
+  setCurrentTimeSec: (timeSec) => {
+    const duration = Math.max(getProjectDurationSec(get().project), get().project.audio.durationSec ?? 0);
+    const maxTime = Math.max(duration, 0);
+    const clamped = Number.isFinite(timeSec) ? Math.min(Math.max(0, timeSec), maxTime) : 0;
+    set({ currentTimeSec: clamped });
+  },
+
+  setIsPlaying: (playing) => set({ isPlaying: playing }),
+
+  setPlaybackRate: (rate) => set({ playbackRate: rate }),
+
+  selectKeyframe: (id, syncPlayhead = true) => {
+    const kf = get().project.keyframes.find((k) => k.id === id);
+    if (!kf) return;
+    set({
+      selectedKeyframeId: id,
+      ...(syncPlayhead ? { currentTimeSec: kf.timeSec, isPlaying: false } : {}),
+    });
+  },
+
+  selectPerformer: (id) => set({ selectedPerformerId: id }),
+
+  toggleViewMode: () =>
+    set((state) => ({ viewMode: state.viewMode === 'audience' ? 'mirror' : 'audience' })),
+
+  setViewMode: (mode) => set({ viewMode: mode }),
+
+  toggleOverlay: (key) => set((state) => ({ [key]: !state[key] })),
+
+  updateProjectName: (name) => {
+    const state = get();
+    set({
+      past: pushPast(state.past, state.project),
+      future: [],
+      project: { ...state.project, name },
+    });
+  },
+
+  updateStageConfig: (patch) => {
+    const state = get();
+    set({
+      past: pushPast(state.past, state.project),
+      future: [],
+      project: {
+        ...state.project,
+        stage: { ...state.project.stage, ...patch },
+      },
+    });
+  },
+
+  updateAudioConfig: (patch) => {
+    const state = get();
+    set({
+      project: {
+        ...state.project,
+        audio: { ...state.project.audio, ...patch },
+      },
+    });
+  },
+
+  addPerformer: () => {
+    const state = get();
+    const index = state.project.performers.length;
+    const id = generateId('p');
+    const name = `Dancer ${index + 1}`;
+    const label = `${index + 1}`;
+    const color = PERFORMER_PALETTE[index % PERFORMER_PALETTE.length];
+    const radiusMeters = state.project.stage.defaultPerformerRadiusM;
+
+    const newPerformer: Performer = { id, name, label, color, radiusMeters };
+    const halfW = state.project.stage.widthMeters / 2;
+    const spawnX = Math.max(-halfW + radiusMeters, Math.min(halfW - radiusMeters, (index % 5 - 2) * 1.1));
+    const spawnY = Math.min(
+      state.project.stage.depthMeters - radiusMeters,
+      Math.max(radiusMeters, 2.0 + Math.floor(index / 5) * 1.2),
+    );
+
+    const nextKeyframes = state.project.keyframes.map((kf) => ({
+      ...kf,
+      poses: {
+        ...kf.poses,
+        [id]: { x: Number(spawnX.toFixed(2)), y: Number(spawnY.toFixed(2)), facingDeg: 0 },
+      },
+    }));
+
+    set({
+      past: pushPast(state.past, state.project),
+      future: [],
+      selectedPerformerId: id,
+      project: {
+        ...state.project,
+        performers: [...state.project.performers, newPerformer],
+        keyframes: nextKeyframes,
+      },
+    });
+  },
+
+  updatePerformer: (id, patch) => {
+    const state = get();
+    set({
+      past: pushPast(state.past, state.project),
+      future: [],
+      project: {
+        ...state.project,
+        performers: state.project.performers.map((p) => (p.id === id ? { ...p, ...patch } : p)),
+      },
+    });
+  },
+
+  removePerformer: (id) => {
+    const state = get();
+    if (state.project.performers.length <= 1) return;
+    const nextPerformers = state.project.performers.filter((p) => p.id !== id);
+    const nextKeyframes = state.project.keyframes.map((kf) => {
+      const nextPoses = { ...kf.poses };
+      delete nextPoses[id];
+      return { ...kf, poses: nextPoses };
+    });
+    set({
+      past: pushPast(state.past, state.project),
+      future: [],
+      selectedPerformerId:
+        state.selectedPerformerId === id ? (nextPerformers[0]?.id ?? null) : state.selectedPerformerId,
+      project: {
+        ...state.project,
+        performers: nextPerformers,
+        keyframes: nextKeyframes,
+      },
+    });
+  },
+
+  addKeyframe: (timeSec, name) => {
+    const state = get();
+    const lastKf = state.project.keyframes[state.project.keyframes.length - 1];
+    const targetTime =
+      timeSec !== undefined
+        ? Math.max(0, Number(timeSec.toFixed(2)))
+        : Number(((lastKf?.timeSec ?? 0) + 4).toFixed(2));
+    const sourceKf =
+      state.project.keyframes.find((k) => k.id === state.selectedKeyframeId) ?? lastKf;
+    const clonedPoses: Record<string, PerformerPose> = {};
+    for (const p of state.project.performers) {
+      const existing = sourceKf?.poses[p.id];
+      clonedPoses[p.id] = existing
+        ? { x: existing.x, y: existing.y, facingDeg: existing.facingDeg }
+        : { x: 0, y: state.project.stage.depthMeters / 2, facingDeg: 0 };
+    }
+    const id = generateId('kf');
+    const newKf: Keyframe = {
+      id,
+      name: name ?? `Formation ${state.project.keyframes.length + 1}`,
+      timeSec: targetTime,
+      easing: 'easeInOutQuad',
+      poses: clonedPoses,
+    };
+    const nextKeyframes = sortKeyframes([...state.project.keyframes, newKf]);
+    set({
+      past: pushPast(state.past, state.project),
+      future: [],
+      selectedKeyframeId: id,
+      currentTimeSec: targetTime,
+      isPlaying: false,
+      project: {
+        ...state.project,
+        keyframes: nextKeyframes,
+        audio: {
+          ...state.project.audio,
+          loopEndSec: Math.max(
+            state.project.audio.loopEndSec,
+            nextKeyframes[nextKeyframes.length - 1]?.timeSec ?? targetTime,
+          ),
+        },
+      },
+    });
+  },
+
+  duplicateKeyframe: (id) => {
+    const state = get();
+    const idx = state.project.keyframes.findIndex((k) => k.id === id);
+    if (idx === -1) return;
+    const source = state.project.keyframes[idx];
+    const next = state.project.keyframes[idx + 1];
+    const newTime = next
+      ? Number(((source.timeSec + next.timeSec) / 2).toFixed(2))
+      : Number((source.timeSec + 4).toFixed(2));
+    const newId = generateId('kf');
+    const clonedPoses: Record<string, PerformerPose> = {};
+    for (const [pid, pose] of Object.entries(source.poses)) {
+      clonedPoses[pid] = { x: pose.x, y: pose.y, facingDeg: pose.facingDeg };
+    }
+    const copy: Keyframe = {
+      id: newId,
+      name: `${source.name} Copy`,
+      timeSec: newTime,
+      easing: source.easing,
+      poses: clonedPoses,
+    };
+    const nextKeyframes = sortKeyframes([...state.project.keyframes, copy]);
+    set({
+      past: pushPast(state.past, state.project),
+      future: [],
+      selectedKeyframeId: newId,
+      currentTimeSec: newTime,
+      isPlaying: false,
+      project: { ...state.project, keyframes: nextKeyframes },
+    });
+  },
+
+  reorderKeyframe: (id, direction) => {
+    const state = get();
+    const kfs = [...state.project.keyframes];
+    const idx = kfs.findIndex((k) => k.id === id);
+    if (idx === -1) return;
+    const swapIdx = direction === 'earlier' ? idx - 1 : idx + 1;
+    if (swapIdx < 0 || swapIdx >= kfs.length) return;
+
+    const a = kfs[idx];
+    const b = kfs[swapIdx];
+    // Preserve monotonic ascending timestamps by swapping pose/name/easing payloads
+    const updatedA: Keyframe = {
+      ...a,
+      timeSec: b.timeSec,
+    };
+    const updatedB: Keyframe = {
+      ...b,
+      timeSec: a.timeSec,
+    };
+    kfs[idx] = updatedB;
+    kfs[swapIdx] = updatedA;
+    const nextKeyframes = sortKeyframes(kfs);
+    set({
+      past: pushPast(state.past, state.project),
+      future: [],
+      currentTimeSec: updatedA.timeSec,
+      project: { ...state.project, keyframes: nextKeyframes },
+    });
+  },
+
+  renameKeyframe: (id, name) => {
+    const state = get();
+    set({
+      past: pushPast(state.past, state.project),
+      future: [],
+      project: {
+        ...state.project,
+        keyframes: state.project.keyframes.map((k) => (k.id === id ? { ...k, name } : k)),
+      },
+    });
+  },
+
+  updateKeyframeTime: (id, newTimeSec) => {
+    if (!Number.isFinite(newTimeSec)) return;
+    const state = get();
+    const clamped = Math.max(0, Number(newTimeSec.toFixed(2)));
+    const nextKeyframes = sortKeyframes(
+      state.project.keyframes.map((k) => (k.id === id ? { ...k, timeSec: clamped } : k)),
+    );
+    set({
+      past: pushPast(state.past, state.project),
+      future: [],
+      currentTimeSec: state.selectedKeyframeId === id ? clamped : state.currentTimeSec,
+      project: { ...state.project, keyframes: nextKeyframes },
+    });
+  },
+
+  updateKeyframeEasing: (id, easing) => {
+    const state = get();
+    set({
+      past: pushPast(state.past, state.project),
+      future: [],
+      project: {
+        ...state.project,
+        keyframes: state.project.keyframes.map((k) => (k.id === id ? { ...k, easing } : k)),
+      },
+    });
+  },
+
+  deleteKeyframe: (id) => {
+    const state = get();
+    if (state.project.keyframes.length <= 1) return;
+    const idx = state.project.keyframes.findIndex((k) => k.id === id);
+    if (idx === -1) return;
+    const nextKeyframes = state.project.keyframes.filter((k) => k.id !== id);
+    const fallback = nextKeyframes[Math.min(idx, nextKeyframes.length - 1)];
+    set({
+      past: pushPast(state.past, state.project),
+      future: [],
+      selectedKeyframeId:
+        state.selectedKeyframeId === id ? fallback.id : state.selectedKeyframeId,
+      currentTimeSec:
+        state.selectedKeyframeId === id ? fallback.timeSec : Math.min(state.currentTimeSec, nextKeyframes[nextKeyframes.length - 1].timeSec),
+      project: { ...state.project, keyframes: nextKeyframes },
+    });
+  },
+
+  setPerformerPose: (keyframeId, performerId, patch, recordHistory = true) => {
+    const state = get();
+    const shouldPush = recordHistory && !state.historyTransactionActive;
+    const nextKeyframes = state.project.keyframes.map((kf) => {
+      if (kf.id !== keyframeId) return kf;
+      const existing = kf.poses[performerId] ?? {
+        x: 0,
+        y: state.project.stage.depthMeters / 2,
+        facingDeg: 0,
+      };
+      return {
+        ...kf,
+        poses: {
+          ...kf.poses,
+          [performerId]: { ...existing, ...patch },
+        },
+      };
+    });
+    set({
+      ...(shouldPush ? { past: pushPast(state.past, state.project), future: [] } : {}),
+      project: { ...state.project, keyframes: nextKeyframes },
+    });
+  },
+
+  setControlPoint: (keyframeId, performerId, controlPoint, recordHistory = true) => {
+    const state = get();
+    const shouldPush = recordHistory && !state.historyTransactionActive;
+    const nextKeyframes = state.project.keyframes.map((kf) => {
+      if (kf.id !== keyframeId) return kf;
+      const existing = kf.poses[performerId];
+      if (!existing) return kf;
+      const nextPose: PerformerPose = { ...existing };
+      if (controlPoint === undefined) {
+        delete nextPose.controlPoint;
+      } else {
+        nextPose.controlPoint = { x: controlPoint.x, y: controlPoint.y };
+      }
+      return {
+        ...kf,
+        poses: { ...kf.poses, [performerId]: nextPose },
+      };
+    });
+    set({
+      ...(shouldPush ? { past: pushPast(state.past, state.project), future: [] } : {}),
+      project: { ...state.project, keyframes: nextKeyframes },
+    });
+  },
+
+  clearAllControlPoints: (keyframeId) => {
+    const state = get();
+    const nextKeyframes = state.project.keyframes.map((kf) => {
+      if (keyframeId && kf.id !== keyframeId) return kf;
+      const nextPoses: Record<string, PerformerPose> = {};
+      for (const [pid, pose] of Object.entries(kf.poses)) {
+        nextPoses[pid] = { x: pose.x, y: pose.y, facingDeg: pose.facingDeg };
+      }
+      return { ...kf, poses: nextPoses };
+    });
+    set({
+      past: pushPast(state.past, state.project),
+      future: [],
+      project: { ...state.project, keyframes: nextKeyframes },
+    });
+  },
+
+  applyFormationPreset: (preset, keyframeId) => {
+    const state = get();
+    const targetId = keyframeId ?? state.selectedKeyframeId;
+    const generated = generateFormationPreset(
+      preset,
+      state.project.performers,
+      state.project.stage,
+    );
+    const nextKeyframes = state.project.keyframes.map((kf) => {
+      if (kf.id !== targetId) return kf;
+      const nextPoses: Record<string, PerformerPose> = {};
+      for (const p of state.project.performers) {
+        const pose = generated[p.id];
+        nextPoses[p.id] = {
+          x: pose.x,
+          y: pose.y,
+          facingDeg: pose.facingDeg,
+        };
+      }
+      return { ...kf, poses: nextPoses };
+    });
+    const targetKf = nextKeyframes.find((k) => k.id === targetId);
+    set({
+      past: pushPast(state.past, state.project),
+      future: [],
+      selectedKeyframeId: targetId,
+      currentTimeSec: targetKf ? targetKf.timeSec : state.currentTimeSec,
+      isPlaying: false,
+      project: { ...state.project, keyframes: nextKeyframes },
+    });
+  },
+
+  applyAutoResolveCollisions: () => {
+    const state = get();
+    const result = autoResolveCollisions(state.project);
+    if (result.patches.length > 0) {
+      set({
+        past: pushPast(state.past, state.project),
+        future: [],
+        showBezierHandles: true,
+        project: result.updatedProject,
+      });
+    }
+    return {
+      resolvedCollisionsCount: result.resolvedCollisionsCount,
+      remainingCollisionsCount: result.remainingCollisionsCount,
+    };
+  },
+
+  exportProjectJson: () => JSON.stringify(get().project, null, 2),
+
+  importProjectJson: (raw) => {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (err) {
+      return {
+        ok: false,
+        errors: [
+          `Invalid JSON syntax: ${err instanceof Error ? err.message : 'Unable to parse input.'}`,
+        ],
+      };
+    }
+    const validation = validateChoreographyProject(parsed);
+    if (!validation.ok) return validation;
+
+    const state = get();
+    set({
+      past: pushPast(state.past, state.project),
+      future: [],
+      project: validation.project,
+      selectedKeyframeId: validation.project.keyframes[0].id,
+      selectedPerformerId: validation.project.performers[0]?.id ?? null,
+      currentTimeSec: validation.project.keyframes[0].timeSec,
+      isPlaying: false,
+      historyTransactionActive: false,
+    });
+    return validation;
+  },
+
+  resetToDemo: () => {
+    const state = get();
+    const demo = createDemoChoreography();
+    set({
+      past: pushPast(state.past, state.project),
+      future: [],
+      project: demo,
+      selectedKeyframeId: demo.keyframes[0].id,
+      selectedPerformerId: demo.performers[0].id,
+      currentTimeSec: 0,
+      isPlaying: false,
+      historyTransactionActive: false,
+    });
+  },
+}));

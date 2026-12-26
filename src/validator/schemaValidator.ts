@@ -1,0 +1,293 @@
+import type {
+  AudioConfig,
+  BezierControlPoint,
+  ChoreographyProject,
+  EasingType,
+  Keyframe,
+  Performer,
+  PerformerPose,
+  SchemaValidationResult,
+  StageConfig,
+} from '../types/choreography.ts';
+
+const VALID_EASINGS = new Set<EasingType>(['linear', 'easeInOutQuad', 'easeInOutCubic']);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+export function validateChoreographyProject(input: unknown): SchemaValidationResult {
+  const errors: string[] = [];
+
+  if (!isRecord(input)) {
+    return { ok: false, errors: ['Project root must be a JSON object.'] };
+  }
+
+  if (input.schemaVersion !== 1) {
+    errors.push(`Unsupported schemaVersion: expected 1, received ${String(input.schemaVersion)}.`);
+  }
+
+  if (!isNonEmptyString(input.id)) {
+    errors.push('Project "id" must be a non-empty string.');
+  }
+
+  if (!isNonEmptyString(input.name)) {
+    errors.push('Project "name" must be a non-empty string.');
+  }
+
+  // Stage validation
+  let stage: StageConfig | null = null;
+  if (!isRecord(input.stage)) {
+    errors.push('Project "stage" must be an object.');
+  } else {
+    const s = input.stage;
+    if (!isFiniteNumber(s.widthMeters) || s.widthMeters <= 0 || s.widthMeters > 100) {
+      errors.push('stage.widthMeters must be a finite number in (0, 100].');
+    }
+    if (!isFiniteNumber(s.depthMeters) || s.depthMeters <= 0 || s.depthMeters > 100) {
+      errors.push('stage.depthMeters must be a finite number in (0, 100].');
+    }
+    if (!isFiniteNumber(s.gridStepMeters) || s.gridStepMeters <= 0) {
+      errors.push('stage.gridStepMeters must be a positive finite number.');
+    }
+    if (!isFiniteNumber(s.maxSafeSpeedMs) || s.maxSafeSpeedMs <= 0 || s.maxSafeSpeedMs > 25) {
+      errors.push('stage.maxSafeSpeedMs must be a finite number in (0, 25].');
+    }
+    if (
+      !isFiniteNumber(s.defaultPerformerRadiusM) ||
+      s.defaultPerformerRadiusM <= 0 ||
+      s.defaultPerformerRadiusM > 5
+    ) {
+      errors.push('stage.defaultPerformerRadiusM must be a finite number in (0, 5].');
+    }
+    if (
+      isFiniteNumber(s.widthMeters) &&
+      isFiniteNumber(s.depthMeters) &&
+      isFiniteNumber(s.gridStepMeters) &&
+      isFiniteNumber(s.maxSafeSpeedMs) &&
+      isFiniteNumber(s.defaultPerformerRadiusM)
+    ) {
+      stage = {
+        widthMeters: s.widthMeters,
+        depthMeters: s.depthMeters,
+        gridStepMeters: s.gridStepMeters,
+        maxSafeSpeedMs: s.maxSafeSpeedMs,
+        defaultPerformerRadiusM: s.defaultPerformerRadiusM,
+      };
+    }
+  }
+
+  // Audio validation
+  let audio: AudioConfig | null = null;
+  if (!isRecord(input.audio)) {
+    errors.push('Project "audio" must be an object.');
+  } else {
+    const a = input.audio;
+    if (!isFiniteNumber(a.bpm) || a.bpm < 20 || a.bpm > 300) {
+      errors.push('audio.bpm must be a finite number in [20, 300].');
+    }
+    if (!isFiniteNumber(a.offsetSec)) {
+      errors.push('audio.offsetSec must be a finite number.');
+    }
+    if (!isFiniteNumber(a.countsPerPhrase) || a.countsPerPhrase <= 0) {
+      errors.push('audio.countsPerPhrase must be a positive finite number.');
+    }
+    if (typeof a.loopEnabled !== 'boolean') {
+      errors.push('audio.loopEnabled must be a boolean.');
+    }
+    if (!isFiniteNumber(a.loopStartSec) || a.loopStartSec < 0) {
+      errors.push('audio.loopStartSec must be a non-negative finite number.');
+    }
+    if (!isFiniteNumber(a.loopEndSec) || a.loopEndSec < 0) {
+      errors.push('audio.loopEndSec must be a non-negative finite number.');
+    }
+    if (
+      isFiniteNumber(a.bpm) &&
+      isFiniteNumber(a.offsetSec) &&
+      isFiniteNumber(a.countsPerPhrase) &&
+      typeof a.loopEnabled === 'boolean' &&
+      isFiniteNumber(a.loopStartSec) &&
+      isFiniteNumber(a.loopEndSec)
+    ) {
+      audio = {
+        bpm: a.bpm,
+        offsetSec: a.offsetSec,
+        countsPerPhrase: a.countsPerPhrase,
+        loopEnabled: a.loopEnabled,
+        loopStartSec: a.loopStartSec,
+        loopEndSec: Math.max(a.loopStartSec, a.loopEndSec),
+        ...(isNonEmptyString(a.fileName) ? { fileName: a.fileName } : {}),
+        ...(isFiniteNumber(a.durationSec) && a.durationSec >= 0
+          ? { durationSec: a.durationSec }
+          : {}),
+      };
+    }
+  }
+
+  // Performers validation
+  const performers: Performer[] = [];
+  const performerIds = new Set<string>();
+  if (!Array.isArray(input.performers) || input.performers.length === 0) {
+    errors.push('Project "performers" must be a non-empty array.');
+  } else {
+    input.performers.forEach((entry, idx) => {
+      if (!isRecord(entry)) {
+        errors.push(`performers[${idx}] must be an object.`);
+        return;
+      }
+      if (!isNonEmptyString(entry.id)) {
+        errors.push(`performers[${idx}].id must be a non-empty string.`);
+      } else if (performerIds.has(entry.id)) {
+        errors.push(`Duplicate performer id "${entry.id}".`);
+      } else {
+        performerIds.add(entry.id);
+      }
+      if (!isNonEmptyString(entry.name)) {
+        errors.push(`performers[${idx}].name must be a non-empty string.`);
+      }
+      if (!isNonEmptyString(entry.label)) {
+        errors.push(`performers[${idx}].label must be a non-empty string.`);
+      }
+      if (!isNonEmptyString(entry.color) || !/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(entry.color)) {
+        errors.push(`performers[${idx}].color must be a valid hex color (e.g. #22D3EE).`);
+      }
+      if (!isFiniteNumber(entry.radiusMeters) || entry.radiusMeters <= 0 || entry.radiusMeters > 5) {
+        errors.push(`performers[${idx}].radiusMeters must be a finite number in (0, 5].`);
+      }
+
+      if (
+        isNonEmptyString(entry.id) &&
+        isNonEmptyString(entry.name) &&
+        isNonEmptyString(entry.label) &&
+        isNonEmptyString(entry.color) &&
+        isFiniteNumber(entry.radiusMeters)
+      ) {
+        performers.push({
+          id: entry.id,
+          name: entry.name,
+          label: entry.label,
+          color: entry.color,
+          radiusMeters: entry.radiusMeters,
+        });
+      }
+    });
+  }
+
+  // Keyframes validation
+  const keyframes: Keyframe[] = [];
+  const keyframeIds = new Set<string>();
+  if (!Array.isArray(input.keyframes) || input.keyframes.length === 0) {
+    errors.push('Project "keyframes" must be a non-empty array.');
+  } else {
+    let prevTime = -Infinity;
+    input.keyframes.forEach((entry, idx) => {
+      if (!isRecord(entry)) {
+        errors.push(`keyframes[${idx}] must be an object.`);
+        return;
+      }
+      if (!isNonEmptyString(entry.id)) {
+        errors.push(`keyframes[${idx}].id must be a non-empty string.`);
+      } else if (keyframeIds.has(entry.id)) {
+        errors.push(`Duplicate keyframe id "${entry.id}".`);
+      } else {
+        keyframeIds.add(entry.id);
+      }
+      if (!isNonEmptyString(entry.name)) {
+        errors.push(`keyframes[${idx}].name must be a non-empty string.`);
+      }
+      if (!isFiniteNumber(entry.timeSec) || entry.timeSec < 0) {
+        errors.push(`keyframes[${idx}].timeSec must be a non-negative finite number.`);
+      } else {
+        if (entry.timeSec < prevTime) {
+          errors.push(`keyframes[${idx}].timeSec (${entry.timeSec}) must be sorted ascending.`);
+        }
+        prevTime = entry.timeSec;
+      }
+      if (typeof entry.easing !== 'string' || !VALID_EASINGS.has(entry.easing as EasingType)) {
+        errors.push(
+          `keyframes[${idx}].easing must be one of: linear, easeInOutQuad, easeInOutCubic.`,
+        );
+      }
+
+      const poses: Record<string, PerformerPose> = {};
+      if (!isRecord(entry.poses)) {
+        errors.push(`keyframes[${idx}].poses must be an object.`);
+      } else {
+        for (const [pid, rawPose] of Object.entries(entry.poses)) {
+          if (!isRecord(rawPose)) {
+            errors.push(`keyframes[${idx}].poses["${pid}"] must be an object.`);
+            continue;
+          }
+          if (!isFiniteNumber(rawPose.x) || !isFiniteNumber(rawPose.y)) {
+            errors.push(`keyframes[${idx}].poses["${pid}"] x and y must be finite numbers.`);
+            continue;
+          }
+          if (!isFiniteNumber(rawPose.facingDeg)) {
+            errors.push(`keyframes[${idx}].poses["${pid}"].facingDeg must be a finite number.`);
+            continue;
+          }
+          let cp: BezierControlPoint | undefined;
+          if (rawPose.controlPoint !== undefined) {
+            if (
+              !isRecord(rawPose.controlPoint) ||
+              !isFiniteNumber(rawPose.controlPoint.x) ||
+              !isFiniteNumber(rawPose.controlPoint.y)
+            ) {
+              errors.push(
+                `keyframes[${idx}].poses["${pid}"].controlPoint must have finite x and y.`,
+              );
+              continue;
+            }
+            cp = { x: rawPose.controlPoint.x, y: rawPose.controlPoint.y };
+          }
+          poses[pid] = {
+            x: rawPose.x,
+            y: rawPose.y,
+            facingDeg: rawPose.facingDeg,
+            ...(cp ? { controlPoint: cp } : {}),
+          };
+        }
+      }
+
+      if (
+        isNonEmptyString(entry.id) &&
+        isNonEmptyString(entry.name) &&
+        isFiniteNumber(entry.timeSec) &&
+        typeof entry.easing === 'string' &&
+        VALID_EASINGS.has(entry.easing as EasingType)
+      ) {
+        keyframes.push({
+          id: entry.id,
+          name: entry.name,
+          timeSec: entry.timeSec,
+          easing: entry.easing as EasingType,
+          poses,
+        });
+      }
+    });
+  }
+
+  if (errors.length > 0 || !stage || !audio) {
+    return { ok: false, errors };
+  }
+
+  const project: ChoreographyProject = {
+    schemaVersion: 1,
+    id: input.id as string,
+    name: input.name as string,
+    stage,
+    audio,
+    performers,
+    keyframes,
+  };
+
+  return { ok: true, project };
+}
