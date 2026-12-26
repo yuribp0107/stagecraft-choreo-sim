@@ -11,11 +11,13 @@ import {
   Shield,
   Spline,
   Undo2,
+  Video,
 } from 'lucide-react';
 import { useChoreoStore, type OverlayKey } from '../store/useChoreoStore.ts';
 
 interface TopToolbarProps {
   onOpenJsonDialog: () => void;
+  onOpenVideoDialog: () => void;
   collisionCount: number;
 }
 
@@ -31,7 +33,11 @@ const LAYER_TOGGLES: ReadonlyArray<{
   { key: 'showBezierHandles', label: 'Curves', title: 'Toggle path curve handles', icon: Spline },
 ];
 
-export function TopToolbar({ onOpenJsonDialog, collisionCount }: TopToolbarProps) {
+export function TopToolbar({
+  onOpenJsonDialog,
+  onOpenVideoDialog,
+  collisionCount,
+}: TopToolbarProps) {
   const projectName = useChoreoStore((s) => s.project.name);
   const pastLength = useChoreoStore((s) => s.past.length);
   const futureLength = useChoreoStore((s) => s.future.length);
@@ -204,6 +210,17 @@ export function TopToolbar({ onOpenJsonDialog, collisionCount }: TopToolbarProps
         </div>
 
         <span aria-hidden="true" className="h-4 w-px bg-[#243042]" />
+
+        <button
+          type="button"
+          data-testid="export-video-btn"
+          onClick={onOpenVideoDialog}
+          title="Export choreography video"
+          className="flex cursor-pointer items-center gap-1.5 rounded-md border border-[#10B981]/50 bg-[#10B981]/12 px-2.5 py-1.5 text-xs font-medium text-[#6EE7B7] transition-colors hover:border-[#10B981]/80 hover:bg-[#10B981]/20 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#22D3EE]"
+        >
+          <Video className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Export Video</span>
+        </button>
 
         <button
           type="button"

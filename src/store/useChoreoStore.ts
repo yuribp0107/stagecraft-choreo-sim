@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { createDemoChoreography } from '../data/demoChoreography.ts';
 import { generateFormationPreset } from '../engine/formations.ts';
+import { calculateKeyframeTimesFromAudio } from '../engine/audioTimingSync.ts';
 import { getProjectDurationSec } from '../engine/motionEngine.ts';
 import { autoResolveCollisions } from '../validator/autoAvoidance.ts';
 import { validateChoreographyProject } from '../validator/schemaValidator.ts';
@@ -17,6 +18,7 @@ import type {
   SchemaValidationResult,
   StageConfig,
   StageViewMode,
+  TimingSyncMode,
 } from '../types/choreography.ts';
 
 const MAX_HISTORY = 50;
@@ -131,6 +133,12 @@ export interface ChoreoStoreState {
     resolvedCollisionsCount: number;
     remainingCollisionsCount: number;
   };
+  syncKeyframesToAudio: (
+    mode: TimingSyncMode,
+    bpm: number,
+    offsetSec: number,
+    audioMeta?: Partial<AudioConfig>,
+  ) => void;
   exportProjectJson: () => string;
   importProjectJson: (raw: string) => SchemaValidationResult;
   resetToDemo: () => void;
@@ -617,6 +625,47 @@ export const useChoreoStore = create<ChoreoStoreState>((set, get) => ({
       resolvedCollisionsCount: result.resolvedCollisionsCount,
       remainingCollisionsCount: result.remainingCollisionsCount,
     };
+  },
+
+  syncKeyframesToAudio: (mode, bpm, offsetSec, audioMeta) => {
+    const state = get();
+    const safeBpm = Math.max(20, Math.min(300, Math.round(bpm)));
+    const safeOffset = Number(Math.max(-30, Math.min(30, offsetSec)).toFixed(2));
+    const durationSec = audioMeta?.durationSec ?? state.project.audio.durationSec;
+
+    const nextKeyframes = calculateKeyframeTimesFromAudio(
+      state.project.keyframes,
+      state.project.audio,
+      {
+        bpm: safeBpm,
+        offsetSec: safeOffset,
+        durationSec,
+        mode,
+      },
+    );
+
+    const lastKfTime = nextKeyframes[nextKeyframes.length - 1]?.timeSec ?? 0;
+    const selectedNext = nextKeyframes.find((k) => k.id === state.selectedKeyframeId);
+    const nextMaxDuration = Math.max(lastKfTime, durationSec ?? 0);
+
+    set({
+      past: pushPast(state.past, state.project),
+      future: [],
+      isPlaying: false,
+      currentTimeSec: selectedNext ? selectedNext.timeSec : (nextKeyframes[0]?.timeSec ?? 0),
+      project: {
+        ...state.project,
+        keyframes: nextKeyframes,
+        audio: {
+          ...state.project.audio,
+          ...audioMeta,
+          bpm: safeBpm,
+          offsetSec: safeOffset,
+          loopStartSec: Math.min(state.project.audio.loopStartSec, Math.max(0, nextMaxDuration - 0.5)),
+          loopEndSec: Math.max(state.project.audio.loopEndSec, nextMaxDuration),
+        },
+      },
+    });
   },
 
   exportProjectJson: () => JSON.stringify(get().project, null, 2),

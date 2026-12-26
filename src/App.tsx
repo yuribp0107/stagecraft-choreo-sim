@@ -8,6 +8,8 @@ import { TopToolbar } from './components/TopToolbar.tsx';
 import { PerformerSidebar } from './components/PerformerSidebar.tsx';
 import { InspectorDiagnosticsPanel } from './components/InspectorDiagnosticsPanel.tsx';
 import { JsonProjectDialog } from './components/JsonProjectDialog.tsx';
+import { AudioTimingDialog } from './components/AudioTimingDialog.tsx';
+import { VideoExportDialog } from './components/VideoExportDialog.tsx';
 
 export default function App() {
   const project = useChoreoStore((s) => s.project);
@@ -21,6 +23,9 @@ export default function App() {
   const showBezierHandles = useChoreoStore((s) => s.showBezierHandles);
 
   const [jsonDialogOpen, setJsonDialogOpen] = useState(false);
+  const [audioDialogOpen, setAudioDialogOpen] = useState(false);
+  const [videoDialogOpen, setVideoDialogOpen] = useState(false);
+  const anyDialogOpen = jsonDialogOpen || audioDialogOpen || videoDialogOpen;
 
   // Pure engine & validator evaluations — zero interpolation or collision math in React
   const snapshot = useMemo(
@@ -35,7 +40,7 @@ export default function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (jsonDialogOpen) return;
+      if (anyDialogOpen) return;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName;
       if (
@@ -74,12 +79,13 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [jsonDialogOpen]);
+  }, [anyDialogOpen]);
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-[#0A0D12] text-[#F1F5F9]">
       <TopToolbar
         onOpenJsonDialog={() => setJsonDialogOpen(true)}
+        onOpenVideoDialog={() => setVideoDialogOpen(true)}
         collisionCount={diagnostics.collisions.length}
       />
 
@@ -108,9 +114,15 @@ export default function App() {
         <InspectorDiagnosticsPanel snapshot={snapshot} diagnostics={diagnostics} />
       </main>
 
-      <TimelineDock diagnostics={diagnostics} snapshot={snapshot} />
+      <TimelineDock
+        diagnostics={diagnostics}
+        snapshot={snapshot}
+        onOpenAudioDialog={() => setAudioDialogOpen(true)}
+      />
 
       <JsonProjectDialog open={jsonDialogOpen} onClose={() => setJsonDialogOpen(false)} />
+      <AudioTimingDialog open={audioDialogOpen} onClose={() => setAudioDialogOpen(false)} />
+      <VideoExportDialog open={videoDialogOpen} onClose={() => setVideoDialogOpen(false)} />
     </div>
   );
 }

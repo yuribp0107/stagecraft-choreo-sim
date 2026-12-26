@@ -31,3 +31,27 @@ export {
   evaluateChoreographyAtBeat,
   computeAllSegmentTrajectories,
 } from './motionEngine.ts';
+
+export { analyzeAudioBeats, type AnalyzeAudioBeatsOptions } from './audioBeatAnalyzer.ts';
+
+export {
+  REHEARSAL_TRACK_PRESETS,
+  synthesizeRehearsalTrackPcm,
+  type SynthesizedTrackPcm,
+} from './rehearsalTracks.ts';
+
+export {
+  calculateKeyframeTimesFromAudio,
+  previewKeyframeTimingSync,
+  computeTapTempo,
+  type TimingSyncTarget,
+} from './audioTimingSync.ts';
+
+export {
+  RESOLUTION_DIMENSIONS,
+  buildVideoExportPlan,
+  selectVideoMimeType,
+  slugifyExportFilename,
+  type VideoExportPlan,
+} from './videoExportPlan.ts';
+

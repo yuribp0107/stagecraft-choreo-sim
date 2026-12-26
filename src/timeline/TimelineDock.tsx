@@ -1,5 +1,6 @@
 import { type ChangeEvent, type CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AudioLines,
   ChevronLeft,
   ChevronRight,
   Copy,
@@ -12,8 +13,10 @@ import {
   Trash2,
   Volume2,
   VolumeX,
+  Wand2,
   X,
 } from 'lucide-react';
+import { computeTapTempo } from '../engine/index.ts';
 import { getProjectDurationSec } from '../engine/motionEngine.ts';
 import {
   beatToSeconds,
@@ -28,11 +31,12 @@ import type {
   PlaybackRate,
   SpatialDiagnostics,
 } from '../types/choreography.ts';
-import { audioEngine } from './audioEngine.ts';
+import { audioEngine, type AudioTrackRecord } from './audioEngine.ts';
 
 interface TimelineDockProps {
   diagnostics: SpatialDiagnostics;
   snapshot: FrameSnapshot;
+  onOpenAudioDialog: () => void;
 }
 
 const PLAYBACK_RATES: ReadonlyArray<PlaybackRate> = [0.5, 0.75, 1, 1.25];
@@ -92,7 +96,11 @@ function KeyframeNameInput({ id, name, onCommit }: KeyframeNameInputProps) {
   );
 }
 
-export function TimelineDock({ diagnostics, snapshot }: TimelineDockProps) {
+export function TimelineDock({
+  diagnostics,
+  snapshot,
+  onOpenAudioDialog,
+}: TimelineDockProps) {
   const project = useChoreoStore((s) => s.project);
   const currentTimeSec = useChoreoStore((s) => s.currentTimeSec);
   const isPlaying = useChoreoStore((s) => s.isPlaying);
@@ -106,6 +114,7 @@ export function TimelineDock({ diagnostics, snapshot }: TimelineDockProps) {
   const selectKeyframe = useChoreoStore((s) => s.selectKeyframe);
   const toggleOverlay = useChoreoStore((s) => s.toggleOverlay);
   const updateAudioConfig = useChoreoStore((s) => s.updateAudioConfig);
+  const syncKeyframesToAudio = useChoreoStore((s) => s.syncKeyframesToAudio);
   const addKeyframe = useChoreoStore((s) => s.addKeyframe);
   const duplicateKeyframe = useChoreoStore((s) => s.duplicateKeyframe);
   const reorderKeyframe = useChoreoStore((s) => s.reorderKeyframe);
@@ -118,8 +127,14 @@ export function TimelineDock({ diagnostics, snapshot }: TimelineDockProps) {
   const lastFrameMsRef = useRef<number | null>(null);
   const lastWrittenTimeRef = useRef<number>(currentTimeSec);
   const lastBeatIndexRef = useRef<number>(0);
+  const tapTimesRef = useRef<number[]>([]);
 
-  const [peaks, setPeaks] = useState<number[]>([]);
+  const [activeTrack, setActiveTrack] = useState<AudioTrackRecord | null>(() =>
+    audioEngine.getActiveTrack(),
+  );
+  const [peaks, setPeaks] = useState<number[]>(() => audioEngine.getActiveTrack()?.peaks ?? []);
+  const [dismissedBannerTrackId, setDismissedBannerTrackId] = useState<string | null>(null);
+  const [tapCount, setTapCount] = useState<number>(0);
   const [audioError, setAudioError] = useState<string | null>(null);
   const [isLoadingAudio, setIsLoadingAudio] = useState(false);
 
@@ -144,11 +159,23 @@ export function TimelineDock({ diagnostics, snapshot }: TimelineDockProps) {
     setLoopEndDraft(project.audio.loopEndSec.toFixed(1));
   }, [project.audio.loopEndSec]);
 
+  // Keep waveform peaks and detected beat grid synced with audioEngine library
+  useEffect(() => {
+    const sync = () => {
+      const active = audioEngine.getActiveTrack();
+      setActiveTrack(active);
+      setPeaks(active?.peaks ?? []);
+    };
+    sync();
+    return audioEngine.subscribe(sync);
+  }, []);
+
   // Clear decoded audio buffer and waveform if project reset/import removes audio metadata
   useEffect(() => {
-    if (!project.audio.fileName && (peaks.length > 0 || audioEngine.hasAudio())) {
+    if (!project.audio.fileName && (peaks.length > 0 || audioEngine.getActiveTrack())) {
       audioEngine.clearAudio();
       setPeaks([]);
+      setActiveTrack(null);
       setAudioError(null);
     }
   }, [project.audio.fileName, peaks.length]);
@@ -441,10 +468,14 @@ export function TimelineDock({ diagnostics, snapshot }: TimelineDockProps) {
     setIsLoadingAudio(true);
     try {
       const meta = await audioEngine.loadAudioFile(file);
+      setActiveTrack(meta);
       setPeaks(meta.peaks);
+      setDismissedBannerTrackId(null);
       updateAudioConfig({
         fileName: meta.fileName,
         durationSec: meta.durationSec,
+        detectedBpm: meta.analysis.bpm,
+        detectedOffsetSec: meta.analysis.offsetSec,
       });
     } catch {
       setAudioError('Could not decode audio file. Use MP3 or WAV.');
@@ -455,12 +486,32 @@ export function TimelineDock({ diagnostics, snapshot }: TimelineDockProps) {
 
   const handleClearAudio = () => {
     audioEngine.clearAudio();
+    setActiveTrack(null);
     setPeaks([]);
+    setDismissedBannerTrackId(null);
     setAudioError(null);
     updateAudioConfig({
       fileName: undefined,
       durationSec: undefined,
+      detectedBpm: undefined,
+      detectedOffsetSec: undefined,
     });
+  };
+
+  const handleTapTempo = () => {
+    const now = performance.now();
+    const prev = tapTimesRef.current;
+    const last = prev[prev.length - 1];
+    const nextList = last !== undefined && now - last > 2500 ? [now] : [...prev, now];
+    tapTimesRef.current = nextList;
+    const res = computeTapTempo(nextList);
+    if (res) {
+      setTapCount(res.sampleCount);
+      setBpmDraft(String(res.bpm));
+      updateAudioConfig({ bpm: res.bpm });
+    } else {
+      setTapCount(1);
+    }
   };
 
   const commitBpm = () => {
@@ -731,6 +782,28 @@ export function TimelineDock({ diagnostics, snapshot }: TimelineDockProps) {
             </button>
           )}
 
+          <button
+            type="button"
+            data-testid="audio-studio-btn"
+            onClick={onOpenAudioDialog}
+            title="Open Audio Tracks & Timing Calculator"
+            className="flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-[#22D3EE]/50 bg-[#22D3EE]/12 px-2.5 text-[11px] font-medium text-[#67E8F9] transition-colors hover:bg-[#22D3EE]/20 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#22D3EE]"
+          >
+            <AudioLines className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Audio &amp; Tempo</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="tap-tempo-btn"
+            onClick={handleTapTempo}
+            title="Tap repeatedly to calculate BPM"
+            className="flex h-7 cursor-pointer items-center gap-1 rounded-md border border-[#F59E0B]/45 bg-[#F59E0B]/10 px-2 text-[11px] font-medium text-[#FDE68A] transition-colors hover:bg-[#F59E0B]/20 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#22D3EE]"
+          >
+            <Wand2 className="h-3 w-3" aria-hidden="true" />
+            <span>Tap{tapCount > 1 ? ` ${tapCount}` : ''}</span>
+          </button>
+
           <label className="flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider text-[#94A3B8]">
             <span>BPM</span>
             <input
@@ -767,6 +840,49 @@ export function TimelineDock({ diagnostics, snapshot }: TimelineDockProps) {
           </label>
         </div>
       </div>
+
+      {activeTrack &&
+        dismissedBannerTrackId !== activeTrack.id &&
+        (Math.abs(activeTrack.analysis.bpm - project.audio.bpm) >= 1 ||
+          Math.abs(activeTrack.analysis.offsetSec - project.audio.offsetSec) >= 0.05) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#22D3EE]/35 bg-[#22D3EE]/10 px-3.5 py-1.5 text-[11px]">
+            <span className="font-mono-tabular text-[#CFFAFE]">
+              Detected <strong>{activeTrack.analysis.bpm} BPM</strong> · Offset{' '}
+              <strong>{activeTrack.analysis.offsetSec.toFixed(2)}s</strong> ({Math.round(activeTrack.analysis.confidence * 100)}% conf) in {activeTrack.fileName}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="quick-sync-timings-btn"
+                onClick={() => {
+                  syncKeyframesToAudio(
+                    'preserve-beats',
+                    activeTrack.analysis.bpm,
+                    activeTrack.analysis.offsetSec,
+                    {
+                      fileName: activeTrack.fileName,
+                      durationSec: activeTrack.durationSec,
+                      detectedBpm: activeTrack.analysis.bpm,
+                      detectedOffsetSec: activeTrack.analysis.offsetSec,
+                    },
+                  );
+                  setDismissedBannerTrackId(activeTrack.id);
+                }}
+                className="cursor-pointer rounded border border-[#22D3EE] bg-[#22D3EE] px-2.5 py-0.5 text-[11px] font-semibold text-[#0A0D12] hover:opacity-90"
+              >
+                Sync Timings
+              </button>
+              <button
+                type="button"
+                aria-label="Dismiss tempo suggestion"
+                onClick={() => setDismissedBannerTrackId(activeTrack.id)}
+                className="cursor-pointer rounded p-0.5 text-[#94A3B8] hover:text-[#F1F5F9]"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        )}
 
       {audioError && (
         <div
@@ -817,9 +933,30 @@ export function TimelineDock({ diagnostics, snapshot }: TimelineDockProps) {
               />
             )}
 
+            {/* Detected beat vertical grid markers */}
+            {activeTrack && activeTrack.analysis.beatTimesSec.length > 0 && (
+              <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+                {activeTrack.analysis.beatTimesSec.map((bt, idx) => {
+                  const pct = (bt / rulerDuration) * 100;
+                  if (pct < 0 || pct > 100) return null;
+                  const isDownbeat = idx % 8 === 0;
+                  return (
+                    <span
+                      key={`det-beat-${idx}`}
+                      className={`absolute inset-y-0 w-px ${
+                        isDownbeat ? 'bg-[#10B981]/45' : 'bg-[#F1F5F9]/12'
+                      }`}
+                      style={{ left: `${pct}%` }}
+                    />
+                  );
+                })}
+              </div>
+            )}
+
             {/* Waveform peak bars */}
             {peaks.length > 0 && (
               <div
+                data-testid="waveform-bars"
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-0 flex items-center gap-[1px] overflow-hidden px-[1px] opacity-35"
               >

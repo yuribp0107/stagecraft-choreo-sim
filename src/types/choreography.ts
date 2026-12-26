@@ -34,6 +34,8 @@ export interface AudioConfig {
   countsPerPhrase: number;
   fileName?: string;
   durationSec?: number;
+  detectedBpm?: number;
+  detectedOffsetSec?: number;
   loopEnabled: boolean;
   loopStartSec: number;
   loopEndSec: number;
@@ -188,3 +190,81 @@ export interface SpatialDiagnostics {
 export type SchemaValidationResult =
   | { ok: true; project: ChoreographyProject }
   | { ok: false; errors: string[] };
+
+export type TimingSyncMode =
+  | 'preserve-beats'
+  | 'fit-to-audio-8counts'
+  | 'snap-to-beats';
+
+export interface AudioBeatAnalysis {
+  bpm: number;
+  offsetSec: number;
+  confidence: number;
+  durationSec: number;
+  totalBeats: number;
+  totalEightCounts: number;
+  beatTimesSec: number[];
+  eightCountTimesSec: number[];
+}
+
+export interface KeyframeTimingPreviewRow {
+  keyframeId: string;
+  name: string;
+  previousTimeSec: number;
+  nextTimeSec: number;
+  previousCountLabel: string;
+  nextCountLabel: string;
+}
+
+export interface RehearsalTrackPreset {
+  id: string;
+  name: string;
+  genre: string;
+  bpm: number;
+  offsetSec: number;
+  eightCounts: number;
+  description: string;
+}
+
+export type VideoExportResolution = '720p' | '1080p';
+export type VideoExportFps = 30 | 60;
+export type VideoExportFormat = 'auto' | 'webm' | 'mp4';
+export type VideoExportRange = 'full' | 'loop';
+
+export interface VideoExportOptions {
+  resolution: VideoExportResolution;
+  fps: VideoExportFps;
+  format: VideoExportFormat;
+  range: VideoExportRange;
+  viewMode: StageViewMode;
+  showGrid: boolean;
+  showOnionSkin: boolean;
+  showSafetyRings: boolean;
+  showBezierHandles: boolean;
+  showHudOverlay: boolean;
+  includeAudio: boolean;
+  includeMetronome: boolean;
+  playbackRate: PlaybackRate;
+}
+
+export interface VideoExportProgress {
+  phase: 'preparing' | 'recording' | 'finalizing';
+  progress: number;
+  currentTimeSec: number;
+  totalDurationSec: number;
+  frameCount: number;
+}
+
+export interface VideoExportResult {
+  blob: Blob;
+  mimeType: string;
+  fileExtension: 'webm' | 'mp4';
+  fileName: string;
+  width: number;
+  height: number;
+  fps: number;
+  durationSec: number;
+  frameCount: number;
+  audioIncluded: boolean;
+}
+
