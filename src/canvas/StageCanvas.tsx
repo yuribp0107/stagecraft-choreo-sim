@@ -56,6 +56,18 @@ type DragState =
       batchStarted: boolean;
     }
   | {
+      kind: 'target';
+      pointerId: number;
+      targetKeyframeId: string;
+      performerId: string;
+      marginMeters: number;
+      offsetX: number;
+      offsetY: number;
+      startClientX: number;
+      startClientY: number;
+      batchStarted: boolean;
+    }
+  | {
       kind: 'bezier';
       pointerId: number;
       keyframeId: string;
@@ -98,6 +110,8 @@ export function StageCanvas({
     height: 520,
   });
   const [hoveredPerformerId, setHoveredPerformerId] = useState<string | null>(null);
+  const [hoveredTargetPerformerId, setHoveredTargetPerformerId] = useState<string | null>(null);
+  const [draggingTargetPerformerId, setDraggingTargetPerformerId] = useState<string | null>(null);
   const [cursorMeters, setCursorMeters] = useState<Vec2Meters | null>(null);
 
   const selectPerformer = useChoreoStore((s) => s.selectPerformer);
@@ -185,6 +199,8 @@ export function StageCanvas({
       selectedPerformerId,
       selectedKeyframeId,
       hoveredPerformerId,
+      hoveredTargetPerformerId,
+      draggingTargetPerformerId,
       showGrid,
       showOnionSkin,
       showSafetyRings,
@@ -200,6 +216,8 @@ export function StageCanvas({
     selectedPerformerId,
     selectedKeyframeId,
     hoveredPerformerId,
+    hoveredTargetPerformerId,
+    draggingTargetPerformerId,
     showGrid,
     showOnionSkin,
     showSafetyRings,
@@ -235,6 +253,16 @@ export function StageCanvas({
     return trajectories.filter((t) => t.fromKeyframeId === selectedKeyframeId);
   }, [showBezierHandles, trajectories, selectedKeyframeId]);
 
+  // Keep dragging target handle mounted even if dragged momentarily close to start (< 0.08m)
+  const outgoingTargetHandles = useMemo(() => {
+    if (!showOnionSkin) return [];
+    return trajectories.filter(
+      (t) =>
+        t.fromKeyframeId === selectedKeyframeId &&
+        (t.arcLengthMeters >= 0.08 || t.performerId === draggingTargetPerformerId),
+    );
+  }, [showOnionSkin, trajectories, selectedKeyframeId, draggingTargetPerformerId]);
+
   const handleContainerPointerMove = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
       const stagePos = clientToStage(e.clientX, e.clientY);
@@ -247,6 +275,7 @@ export function StageCanvas({
     if (!dragRef.current) {
       setCursorMeters(null);
       setHoveredPerformerId(null);
+      setHoveredTargetPerformerId(null);
     }
   }, []);
 
@@ -337,9 +366,117 @@ export function StageCanvas({
       if (drag.batchStarted) {
         endHistoryBatch();
       }
+      if (drag.kind === 'target') {
+        setDraggingTargetPerformerId(null);
+      }
       dragRef.current = null;
     },
     [endHistoryBatch],
+  );
+
+  // Destination / arrival ghost drag, double-click jump & keyboard nudge handlers
+  const handleTargetPointerDown = useCallback(
+    (
+      e: ReactPointerEvent<HTMLButtonElement>,
+      traj: PerformerSegmentTrajectory,
+      performer: Performer,
+    ) => {
+      e.stopPropagation();
+      e.preventDefault();
+
+      // Keep performer selected WITHOUT switching selectedKeyframeId or playhead,
+      // so the full outgoing path, speed warning, and collision overlays update live.
+      selectPerformer(performer.id);
+
+      const cursorStage = clientToStage(e.clientX, e.clientY);
+      const offsetX = cursorStage ? traj.end.x - cursorStage.x : 0;
+      const offsetY = cursorStage ? traj.end.y - cursorStage.y : 0;
+
+      dragRef.current = {
+        kind: 'target',
+        pointerId: e.pointerId,
+        targetKeyframeId: traj.toKeyframeId,
+        performerId: performer.id,
+        marginMeters: performer.radiusMeters,
+        offsetX,
+        offsetY,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        batchStarted: false,
+      };
+      setDraggingTargetPerformerId(performer.id);
+      e.currentTarget.setPointerCapture(e.pointerId);
+    },
+    [clientToStage, selectPerformer],
+  );
+
+  const handleTargetPointerMove = useCallback(
+    (e: ReactPointerEvent<HTMLButtonElement>) => {
+      const drag = dragRef.current;
+      if (!drag || drag.kind !== 'target' || drag.pointerId !== e.pointerId) return;
+
+      const stagePos = clientToStage(e.clientX, e.clientY);
+      if (!stagePos) return;
+      setCursorMeters(stagePos);
+
+      if (!drag.batchStarted) {
+        if (Math.hypot(e.clientX - drag.startClientX, e.clientY - drag.startClientY) < DRAG_THRESHOLD_PX) {
+          return;
+        }
+        beginHistoryBatch();
+        drag.batchStarted = true;
+      }
+
+      const rawPos: Vec2Meters = {
+        x: stagePos.x + drag.offsetX,
+        y: stagePos.y + drag.offsetY,
+      };
+      const maybeSnapped = e.shiftKey ? snapToQuarterMeter(rawPos) : rawPos;
+      const clamped = clampToStage(maybeSnapped, project.stage, drag.marginMeters);
+
+      setPerformerPose(drag.targetKeyframeId, drag.performerId, clamped, false);
+    },
+    [beginHistoryBatch, clientToStage, project.stage, setPerformerPose],
+  );
+
+  const handleTargetDoubleClick = useCallback(
+    (e: ReactMouseEvent<HTMLButtonElement>, traj: PerformerSegmentTrajectory) => {
+      e.stopPropagation();
+      selectPerformer(traj.performerId);
+      selectKeyframe(traj.toKeyframeId, true);
+    },
+    [selectKeyframe, selectPerformer],
+  );
+
+  const handleTargetKeyDown = useCallback(
+    (
+      e: ReactKeyboardEvent<HTMLButtonElement>,
+      traj: PerformerSegmentTrajectory,
+      performer: Performer,
+    ) => {
+      const step = e.shiftKey ? 0.5 : SNAP_STEP_METERS;
+      const dir = viewMode === 'mirror' ? -1 : 1;
+
+      let dx = 0;
+      let dy = 0;
+      if (e.key === 'ArrowRight') dx = step * dir;
+      else if (e.key === 'ArrowLeft') dx = -step * dir;
+      else if (e.key === 'ArrowUp') dy = step * dir;
+      else if (e.key === 'ArrowDown') dy = -step * dir;
+      else return;
+
+      e.preventDefault();
+      selectPerformer(performer.id);
+      const targetPose =
+        project.keyframes.find((k) => k.id === traj.toKeyframeId)?.poses[performer.id] ?? traj.end;
+      const clamped = clampToStage(
+        { x: targetPose.x + dx, y: targetPose.y + dy },
+        project.stage,
+        performer.radiusMeters,
+      );
+      setPerformerPose(traj.toKeyframeId, performer.id, clamped, true);
+    },
+    [project.keyframes, project.stage, selectPerformer, setPerformerPose, viewMode],
   );
 
   const handlePerformerKeyDown = useCallback(
@@ -469,6 +606,43 @@ export function StageCanvas({
         aria-hidden="true"
       />
 
+      {/* Accessible interactive destination / arrival ghost drag handles */}
+      {outgoingTargetHandles.map((traj) => {
+        const performer = performersById.get(traj.performerId);
+        if (!performer) return null;
+        const pt = stageToScreen(viewport, traj.end);
+        const nextKfName =
+          project.keyframes.find((k) => k.id === traj.toKeyframeId)?.name ?? 'next keyframe';
+
+        return (
+          <button
+            key={`target-${traj.toKeyframeId}-${traj.performerId}`}
+            type="button"
+            data-testid={`target-handle-${traj.performerId}`}
+            data-target-keyframe-id={traj.toKeyframeId}
+            aria-label={`Destination for ${performer.name} in ${nextKfName} at x ${traj.end.x.toFixed(2)}m, y ${traj.end.y.toFixed(2)}m`}
+            title={`Drag to move ${performer.name}'s arrival point (${nextKfName}) · Double-click to jump to ${nextKfName}`}
+            onPointerDown={(e) => handleTargetPointerDown(e, traj, performer)}
+            onPointerMove={handleTargetPointerMove}
+            onPointerUp={finishDrag}
+            onPointerCancel={finishDrag}
+            onDoubleClick={(e) => handleTargetDoubleClick(e, traj)}
+            onKeyDown={(e) => handleTargetKeyDown(e, traj, performer)}
+            onPointerEnter={() => setHoveredTargetPerformerId(traj.performerId)}
+            onPointerLeave={() => {
+              if (!dragRef.current) setHoveredTargetPerformerId(null);
+            }}
+            style={{
+              left: `${pt.x}px`,
+              top: `${pt.y}px`,
+              width: '30px',
+              height: '30px',
+            }}
+            className="absolute z-20 -translate-x-1/2 -translate-y-1/2 touch-none cursor-grab rounded-full bg-transparent active:cursor-grabbing focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
+          />
+        );
+      })}
+
       {/* Accessible interactive Bézier control-point handles */}
       {outgoingBezierHandles.map((traj) => {
         const performer = performersById.get(traj.performerId);
@@ -497,7 +671,7 @@ export function StageCanvas({
               width: '22px',
               height: '22px',
             }}
-            className="absolute z-10 -translate-x-1/2 -translate-y-1/2 touch-none cursor-move rounded-full bg-transparent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
+            className="absolute z-20 -translate-x-1/2 -translate-y-1/2 touch-none cursor-move rounded-full bg-transparent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
           />
         );
       })}
@@ -531,7 +705,7 @@ export function StageCanvas({
               width: `${hitSize}px`,
               height: `${hitSize}px`,
             }}
-            className="absolute z-10 -translate-x-1/2 -translate-y-1/2 touch-none cursor-grab rounded-full bg-transparent active:cursor-grabbing focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
+            className="absolute z-30 -translate-x-1/2 -translate-y-1/2 touch-none cursor-grab rounded-full bg-transparent active:cursor-grabbing focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
           />
         );
       })}

@@ -2,6 +2,7 @@ import type {
   ChoreographyProject,
   CollisionEvent,
   FrameSnapshot,
+  Keyframe,
   Performer,
   PerformerSegmentTrajectory,
   SpatialDiagnostics,
@@ -22,6 +23,8 @@ export interface RenderStageParams {
   selectedPerformerId: string | null;
   selectedKeyframeId: string;
   hoveredPerformerId: string | null;
+  hoveredTargetPerformerId?: string | null;
+  draggingTargetPerformerId?: string | null;
   showGrid: boolean;
   showOnionSkin: boolean;
   showSafetyRings: boolean;
@@ -431,10 +434,13 @@ function drawTrajectoriesAndGhosts(
   ctx: CanvasRenderingContext2D,
   vp: StageViewport,
   performersById: Map<string, Performer>,
+  keyframesById: Map<string, Keyframe>,
   trajectories: PerformerSegmentTrajectory[],
   isActiveTrajectory: (traj: PerformerSegmentTrajectory) => boolean,
   selectedPerformerId: string | null,
   hoveredPerformerId: string | null,
+  hoveredTargetPerformerId: string | null,
+  draggingTargetPerformerId: string | null,
   showOnionSkin: boolean,
 ): void {
   if (!showOnionSkin) return;
@@ -464,8 +470,13 @@ function drawTrajectoriesAndGhosts(
     if (!isActiveTrajectory(traj)) continue;
     const performer = performersById.get(traj.performerId);
     if (!performer) continue;
+    const isTargetHovered = traj.performerId === hoveredTargetPerformerId;
+    const isTargetDragging = traj.performerId === draggingTargetPerformerId;
+    const isTargetActive = isTargetHovered || isTargetDragging;
     const isFocused =
-      traj.performerId === selectedPerformerId || traj.performerId === hoveredPerformerId;
+      isTargetActive ||
+      traj.performerId === selectedPerformerId ||
+      traj.performerId === hoveredPerformerId;
 
     ctx.globalAlpha = isFocused ? 0.94 : 0.72;
     ctx.strokeStyle = performer.color;
@@ -475,32 +486,60 @@ function drawTrajectoriesAndGhosts(
     drawTrajectoryArrowhead(ctx, vp, traj, performer.color, isFocused ? 0.95 : 0.78);
 
     // Ghost target position circle at endpoint of active/selected formation transition
-    if (traj.arcLengthMeters >= 0.08) {
+    if (traj.arcLengthMeters >= 0.08 || isTargetDragging) {
       const endPt = stageToScreen(vp, traj.end);
       const safetyPx = metersToPixels(vp, performer.radiusMeters);
-      const ghostR = Math.max(9, Math.min(14, safetyPx * 0.62));
+      const ghostR = Math.max(11, Math.min(15, safetyPx * 0.65));
 
       ctx.save();
+      if (isTargetActive) {
+        ctx.save();
+        ctx.shadowColor = 'rgba(34, 211, 238, 0.55)';
+        ctx.shadowBlur = 12;
+        ctx.strokeStyle = COLORS.cyan;
+        ctx.lineWidth = 2;
+        ctx.globalAlpha = isTargetDragging ? 0.98 : 0.85;
+        ctx.beginPath();
+        ctx.arc(endPt.x, endPt.y, ghostR + 4, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
       ctx.fillStyle = performer.color;
-      ctx.globalAlpha = isFocused ? 0.18 : 0.11;
+      ctx.globalAlpha = isTargetActive ? 0.3 : isFocused ? 0.2 : 0.12;
       ctx.beginPath();
       ctx.arc(endPt.x, endPt.y, ghostR, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.globalAlpha = isFocused ? 0.72 : 0.46;
-      ctx.strokeStyle = performer.color;
-      ctx.lineWidth = 1.3;
-      ctx.setLineDash([3, 3]);
+      ctx.globalAlpha = isTargetActive ? 0.98 : isFocused ? 0.78 : 0.56;
+      ctx.strokeStyle = isTargetActive ? COLORS.cyan : performer.color;
+      ctx.lineWidth = isTargetActive ? 2.2 : 1.5;
+      ctx.setLineDash(isTargetDragging ? [] : [3, 3]);
       ctx.stroke();
       ctx.setLineDash([]);
 
-      ctx.globalAlpha = isFocused ? 0.85 : 0.62;
+      ctx.globalAlpha = isTargetActive ? 1 : isFocused ? 0.9 : 0.7;
       ctx.fillStyle = COLORS.textPrimary;
-      ctx.font = `600 9px ${FONT_SANS}`;
+      ctx.font = `700 9.5px ${FONT_SANS}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(performer.label, endPt.x, endPt.y + 0.5);
       ctx.restore();
+
+      if (isTargetActive) {
+        const nextKfName = keyframesById.get(traj.toKeyframeId)?.name ?? 'Next';
+        const pillText = `→ ${nextKfName} · ${traj.end.x.toFixed(1)}m, ${traj.end.y.toFixed(1)}m`;
+        const pillY =
+          endPt.y - ghostR - 16 < vp.stageTop + 10 ? endPt.y + ghostR + 16 : endPt.y - ghostR - 16;
+        drawBadgePill(ctx, endPt.x, pillY, pillText, {
+          bg: 'rgba(8, 22, 32, 0.94)',
+          border: 'rgba(34, 211, 238, 0.85)',
+          textColor: '#CFFAFE',
+          font: `600 9.5px ${FONT_MONO}`,
+          padX: 6,
+          height: 16,
+        });
+      }
     }
   }
   ctx.restore();
@@ -899,6 +938,8 @@ export function renderStage(
     selectedPerformerId,
     selectedKeyframeId,
     hoveredPerformerId,
+    hoveredTargetPerformerId = null,
+    draggingTargetPerformerId = null,
     showGrid,
     showOnionSkin,
     showSafetyRings,
@@ -909,6 +950,10 @@ export function renderStage(
   const performersById = new Map<string, Performer>();
   for (const p of project.performers) {
     performersById.set(p.id, p);
+  }
+  const keyframesById = new Map<string, Keyframe>();
+  for (const kf of project.keyframes) {
+    keyframesById.set(kf.id, kf);
   }
 
   const hasSelectedOutgoing = trajectories.some((t) => t.fromKeyframeId === selectedKeyframeId);
@@ -944,10 +989,13 @@ export function renderStage(
     ctx,
     vp,
     performersById,
+    keyframesById,
     trajectories,
     isActiveTrajectory,
     selectedPerformerId,
     hoveredPerformerId,
+    hoveredTargetPerformerId,
+    draggingTargetPerformerId,
     showOnionSkin,
   );
   drawHighSpeedSegments(ctx, vp, project, trajectories, diagnostics, isActiveTrajectory);

@@ -120,10 +120,22 @@ export function InspectorDiagnosticsPanel({
   const selectedPerformer = selectedPerformerId
     ? performerMap.get(selectedPerformerId) ?? null
     : null;
-  const selectedKeyframe = keyframeMap.get(selectedKeyframeId) ?? null;
+  const selectedKeyframeIndex = project.keyframes.findIndex(
+    (k) => k.id === selectedKeyframeId,
+  );
+  const selectedKeyframe =
+    selectedKeyframeIndex >= 0 ? project.keyframes[selectedKeyframeIndex] : null;
+  const nextKeyframe =
+    selectedKeyframeIndex >= 0 && selectedKeyframeIndex < project.keyframes.length - 1
+      ? project.keyframes[selectedKeyframeIndex + 1]
+      : null;
   const selectedPose =
     selectedKeyframe && selectedPerformerId
       ? selectedKeyframe.poses[selectedPerformerId] ?? null
+      : null;
+  const nextPose =
+    nextKeyframe && selectedPerformerId
+      ? nextKeyframe.poses[selectedPerformerId] ?? null
       : null;
   const liveState = selectedPerformerId
     ? snapshot.performers[selectedPerformerId] ?? null
@@ -285,6 +297,54 @@ export function InspectorDiagnosticsPanel({
                     <span>Reset Curve to Linear</span>
                   </button>
                 )}
+              </div>
+            )}
+
+            {nextKeyframe && nextPose && (
+              <div
+                data-testid="arrival-pose-editor"
+                className="mt-2.5 border-t border-[#243042] pt-2.5"
+              >
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-medium uppercase tracking-wider text-[#22D3EE]/90">
+                    Arrival Pose
+                  </span>
+                  <span className="max-w-[8.5rem] truncate rounded bg-[#0D131C] px-1.5 py-0.5 text-[10px] text-[#67E8F9]">
+                    → {nextKeyframe.name}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-3 gap-1.5">
+                  <NumericDraftInput
+                    label="X (m)"
+                    value={nextPose.x}
+                    min={-halfWidth}
+                    max={halfWidth}
+                    step={0.1}
+                    decimals={2}
+                    onCommit={(x) => setPerformerPose(nextKeyframe.id, selectedPerformer.id, { x })}
+                  />
+                  <NumericDraftInput
+                    label="Y (m)"
+                    value={nextPose.y}
+                    min={0}
+                    max={project.stage.depthMeters}
+                    step={0.1}
+                    decimals={2}
+                    onCommit={(y) => setPerformerPose(nextKeyframe.id, selectedPerformer.id, { y })}
+                  />
+                  <NumericDraftInput
+                    label="Facing °"
+                    value={nextPose.facingDeg}
+                    min={-360}
+                    max={360}
+                    step={5}
+                    decimals={0}
+                    onCommit={(facingDeg) =>
+                      setPerformerPose(nextKeyframe.id, selectedPerformer.id, { facingDeg })
+                    }
+                  />
+                </div>
               </div>
             )}
           </>

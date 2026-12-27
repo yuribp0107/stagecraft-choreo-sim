@@ -173,7 +173,7 @@ export function StageHudOverlay({
             |
           </span>
           <span className="hidden text-slate-400/90 md:inline">
-            Drag performers · Shift snaps 0.25m · Double-click Bézier handle to reset
+            Drag performers or end ghosts · Shift snaps 0.25m · Double-click curve to reset
           </span>
         </div>
       </div>
