@@ -207,13 +207,13 @@ export function VfxBreakdownWorkspace() {
     },
     {
       id: 'phase2_artifacts',
-      label: 'Fase 2: Agentes 2–4 & Código',
+      label: 'Fase 2: Agentes 2–4',
       badge: `${artifacts.length} archivos`,
       locked: !hitl1Approved,
     },
     {
       id: 'phase3_qa',
-      label: 'Fase 3: QA Clean-Room & Master',
+      label: 'Fase 3: QA & Master',
       badge: hitl2Approved ? 'MASTER OK' : qaReport.status,
       locked: !hitl1Approved,
     },
@@ -926,7 +926,8 @@ export function VfxBreakdownWorkspace() {
                   {/* Pixel-Lock 5-frame IoU Table */}
                   <div className="rounded-lg border border-[#243042] bg-[#11161F] p-3.5">
                     <h2 className="mb-2 text-xs font-semibold uppercase tracking-wider text-[#F1F5F9]">
-                      Muestreo Subpíxel (`05_qa_report.json`)
+                      Muestreo Subpíxel{' '}
+                      <code className="font-mono-tabular lowercase text-[#67E8F9]">05_qa_report.json</code>
                     </h2>
                     <table className="w-full border-collapse text-left text-xs">
                       <thead>

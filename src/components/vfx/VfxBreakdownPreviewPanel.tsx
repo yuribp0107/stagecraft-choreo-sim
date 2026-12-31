@@ -205,14 +205,16 @@ export function VfxBreakdownPreviewPanel({
             className="h-full w-full object-contain"
             aria-label={`Previsualización 9:16 fase ${frameState.activePhase.phase_id}`}
           />
-          <div className="pointer-events-none absolute right-2 top-2 rounded bg-[#0A0D12]/80 px-2 py-0.5 font-mono-tabular text-[10px] text-[#CBD5E1] backdrop-blur-xs">
-            {previewProfile === 'draft_proxy' ? 'PROXY 540×960 · 15fps' : `MASTER 1080×1920 · ${beatMap.fps}fps`}
-          </div>
-          {frameState.inTransition && (
-            <div className="pointer-events-none absolute left-2 top-2 rounded border border-[#FF8C24]/60 bg-[#FF8C24]/20 px-2 py-0.5 font-mono-tabular text-[10px] font-semibold text-[#FFF3C4]">
-              SDF: {frameState.transitionType}
+          <div className="pointer-events-none absolute left-2 top-2 flex flex-col items-start gap-1">
+            <div className="rounded bg-[#0A0D12]/80 px-2 py-0.5 font-mono-tabular text-[10px] text-[#CBD5E1] backdrop-blur-xs">
+              {previewProfile === 'draft_proxy' ? 'PROXY 540×960 · 15fps' : `MASTER 1080×1920 · ${beatMap.fps}fps`}
             </div>
-          )}
+            {frameState.inTransition && (
+              <div className="rounded border border-[#FF8C24]/60 bg-[#0A0D12]/80 px-2 py-0.5 font-mono-tabular text-[10px] font-semibold text-[#FFF3C4]">
+                SDF: {frameState.transitionType}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 

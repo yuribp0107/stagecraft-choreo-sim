@@ -882,15 +882,14 @@ export function renderQaContactSheetToCanvas(
     const oy = row * tileH;
     ctx.drawImage(tileCanvas, ox, oy);
 
-    // Tile header pill
-    ctx.fillStyle = 'rgba(10, 13, 18, 0.82)';
-    ctx.fillRect(ox + 6, oy + 6, tileW - 12, 22);
+    // Two-line tile header pill (prevents truncation of long SDF transition names)
+    ctx.fillStyle = 'rgba(10, 13, 18, 0.86)';
+    ctx.fillRect(ox + 6, oy + 6, tileW - 12, 32);
     ctx.fillStyle = '#F1F5F9';
     ctx.font = '600 10px "JetBrains Mono", monospace';
-    ctx.fillText(
-      `${phase.phase_id} · f${midFrame} · ${phase.transition_type}`,
-      ox + 11,
-      oy + 20,
-    );
+    ctx.fillText(`${phase.phase_id} · f${midFrame}`, ox + 11, oy + 18);
+    ctx.fillStyle = '#FDE68A';
+    ctx.font = '500 9.5px "JetBrains Mono", monospace';
+    ctx.fillText(phase.transition_type, ox + 11, oy + 31);
   });
 }
