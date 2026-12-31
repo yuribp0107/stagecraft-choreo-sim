@@ -30,10 +30,10 @@ const ARM_MIN_REACH = 0.06;
 const LEG_MAX_TOTAL =
   SKELETON_BONE_LENGTHS.thighLen + SKELETON_BONE_LENGTHS.shinLen;
 
-const ELBOW_POLE_L_LOCAL: Vec3Meters = { x: 0.35, y: -0.25, z: -0.9 };
-const ELBOW_POLE_R_LOCAL: Vec3Meters = { x: -0.35, y: -0.25, z: -0.9 };
-const KNEE_POLE_L_LOCAL: Vec3Meters = { x: 0.12, y: 0.05, z: 1.0 };
-const KNEE_POLE_R_LOCAL: Vec3Meters = { x: -0.12, y: 0.05, z: 1.0 };
+export const ELBOW_POLE_L_LOCAL: Vec3Meters = { x: 0.35, y: -0.25, z: -0.9 };
+export const ELBOW_POLE_R_LOCAL: Vec3Meters = { x: -0.35, y: -0.25, z: -0.9 };
+export const KNEE_POLE_L_LOCAL: Vec3Meters = { x: 0.12, y: 0.05, z: 1.0 };
+export const KNEE_POLE_R_LOCAL: Vec3Meters = { x: -0.12, y: 0.05, z: 1.0 };
 
 export const NEUTRAL_A_POSE: BodyPose = {
   pelvisOffset: { x: 0, y: 0, z: 0 },
@@ -164,7 +164,7 @@ export function clampBodyPose(pose: BodyPose): BodyPose {
     torsoTwistDeg: round4(clamp(pose.torsoTwistDeg, -65, 65)),
     headTiltDeg: round4(clamp(pose.headTiltDeg, -35, 35)),
     headTurnDeg: round4(clamp(pose.headTurnDeg, -60, 60)),
-    rootYawDeg: round4(clamp(pose.rootYawDeg, -360, 360)),
+    rootYawDeg: round4(clamp(pose.rootYawDeg, -1800, 1800)),
     handL: clampHandVector(pose.handL),
     handR: clampHandVector(pose.handR),
     footL: roundVec({
@@ -491,7 +491,7 @@ export function solveSkeletonJoints(pose: BodyPose): SkeletonWorldJoints {
   };
 }
 
-function computePoleTwistAngle(
+export function computePoleTwistAngle(
   root: Vec3Meters,
   end: Vec3Meters,
   basePole: Vec3Meters,

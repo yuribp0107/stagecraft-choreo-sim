@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   FileJson2,
+  Film,
   FlipHorizontal2,
   Grid3x3,
   Layers,
@@ -23,6 +24,7 @@ interface TopToolbarProps {
   onChangeArm: (arm: WorkspaceArm) => void;
   onOpenJsonDialog: () => void;
   onOpenVideoDialog: () => void;
+  onOpenMocapDialog: () => void;
   collisionCount: number;
 }
 
@@ -43,6 +45,7 @@ export function TopToolbar({
   onChangeArm,
   onOpenJsonDialog,
   onOpenVideoDialog,
+  onOpenMocapDialog,
   collisionCount,
 }: TopToolbarProps) {
   const projectName = useChoreoStore((s) => s.project.name);
@@ -255,6 +258,17 @@ export function TopToolbar({
         </div>
 
         <span aria-hidden="true" className="h-4 w-px bg-[#243042]" />
+
+        <button
+          type="button"
+          data-testid="open-mocap-dialog-btn"
+          onClick={onOpenMocapDialog}
+          title="Importar poses desde video o Clip JSON"
+          className="flex cursor-pointer items-center gap-1.5 rounded-md border border-[#38BDF8]/50 bg-[#38BDF8]/12 px-2.5 py-1.5 text-xs font-medium text-[#7DD3FC] transition-colors hover:border-[#38BDF8]/80 hover:bg-[#38BDF8]/20 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#22D3EE]"
+        >
+          <Film className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Video → Pose</span>
+        </button>
 
         <button
           type="button"

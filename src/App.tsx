@@ -10,6 +10,7 @@ import { InspectorDiagnosticsPanel } from './components/InspectorDiagnosticsPane
 import { JsonProjectDialog } from './components/JsonProjectDialog.tsx';
 import { AudioTimingDialog } from './components/AudioTimingDialog.tsx';
 import { VideoExportDialog } from './components/VideoExportDialog.tsx';
+import { VideoPoseImportDialog } from './components/mocap/VideoPoseImportDialog.tsx';
 import { PoseStudioWorkspace } from './components/pose/PoseStudioWorkspace.tsx';
 
 export default function App() {
@@ -27,7 +28,8 @@ export default function App() {
   const [jsonDialogOpen, setJsonDialogOpen] = useState(false);
   const [audioDialogOpen, setAudioDialogOpen] = useState(false);
   const [videoDialogOpen, setVideoDialogOpen] = useState(false);
-  const anyDialogOpen = jsonDialogOpen || audioDialogOpen || videoDialogOpen;
+  const [mocapDialogOpen, setMocapDialogOpen] = useState(false);
+  const anyDialogOpen = jsonDialogOpen || audioDialogOpen || videoDialogOpen || mocapDialogOpen;
 
   // Pure engine & validator evaluations — zero interpolation or collision math in React
   const snapshot = useMemo(
@@ -92,11 +94,15 @@ export default function App() {
         onChangeArm={setActiveArm}
         onOpenJsonDialog={() => setJsonDialogOpen(true)}
         onOpenVideoDialog={() => setVideoDialogOpen(true)}
+        onOpenMocapDialog={() => setMocapDialogOpen(true)}
         collisionCount={diagnostics.collisions.length}
       />
 
       {activeArm === 'pose-studio' ? (
-        <PoseStudioWorkspace snapshot={snapshot} />
+        <PoseStudioWorkspace
+          snapshot={snapshot}
+          onOpenMocapDialog={() => setMocapDialogOpen(true)}
+        />
       ) : (
         <main className="flex min-h-0 flex-1 overflow-hidden">
           <PerformerSidebar />
@@ -137,6 +143,7 @@ export default function App() {
         activeArm={activeArm}
         onClose={() => setVideoDialogOpen(false)}
       />
+      <VideoPoseImportDialog open={mocapDialogOpen} onClose={() => setMocapDialogOpen(false)} />
     </div>
   );
 }

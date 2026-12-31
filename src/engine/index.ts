@@ -58,6 +58,10 @@ export {
 export {
   SKELETON_BONE_LENGTHS,
   NEUTRAL_A_POSE,
+  ELBOW_POLE_L_LOCAL,
+  ELBOW_POLE_R_LOCAL,
+  KNEE_POLE_L_LOCAL,
+  KNEE_POLE_R_LOCAL,
   cloneBodyPose,
   createNeutralBodyPose,
   clampBodyPose,
@@ -65,6 +69,7 @@ export {
   unrotateTorsoVec,
   solveTwoBoneIk,
   solveSkeletonJoints,
+  computePoleTwistAngle,
   applyJointDragToBodyPose,
   mirrorBodyPose,
   blendBodyPoses,
@@ -92,4 +97,8 @@ export {
   type DanceStepPresetMeta,
 } from './stepPresets.ts';
 
-
+export {
+  DEFAULT_RETARGET_OPTIONS,
+  retargetMotionClip,
+  evaluateRetargetedPoseAtTime,
+} from './motionRetargeter.ts';

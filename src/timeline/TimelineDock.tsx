@@ -1033,7 +1033,8 @@ export function TimelineDock({
             {/* Intermediate body-pose markers for selected dancer */}
             {selectedPoseTrack.map((poseKf) => {
               const pct = Math.max(0, Math.min(100, (poseKf.timeSec / rulerDuration) * 100));
-              const label = `Pose intermedia: ${poseKf.name ?? poseKf.pose.presetName ?? 'Pose'} (${formatSeconds(poseKf.timeSec)})`;
+              const isMocap = poseKf.source === 'mocap';
+              const label = `${isMocap ? 'Pose mocap' : 'Pose intermedia'}: ${poseKf.name ?? poseKf.pose.presetName ?? 'Pose'} (${formatSeconds(poseKf.timeSec)})`;
               return (
                 <button
                   key={poseKf.id}
@@ -1042,7 +1043,11 @@ export function TimelineDock({
                   title={label}
                   aria-label={label}
                   onClick={() => handleJumpToMarker(poseKf.timeSec)}
-                  className="absolute bottom-1 z-20 h-2.5 w-2.5 -translate-x-1/2 cursor-pointer rounded-full border border-[#0A0D12] bg-[#A855F7] shadow-sm transition-transform hover:scale-125 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#A855F7]"
+                  className={`absolute bottom-1 z-20 -translate-x-1/2 cursor-pointer rounded-full border border-[#0A0D12] shadow-sm transition-transform hover:scale-125 focus-visible:outline-2 focus-visible:outline-offset-1 ${
+                    isMocap
+                      ? 'h-2 w-2 bg-[#38BDF8] focus-visible:outline-[#38BDF8]'
+                      : 'h-2.5 w-2.5 bg-[#A855F7] focus-visible:outline-[#A855F7]'
+                  }`}
                   style={{ left: `${pct}%` }}
                 />
               );

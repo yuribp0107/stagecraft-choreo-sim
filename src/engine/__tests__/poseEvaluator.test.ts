@@ -105,4 +105,42 @@ describe('poseEvaluator', () => {
     expect(midSeg.activeStepName).toBeUndefined();
     expect(midSeg.bodyPose.pelvisOffset.x).not.toBeCloseTo(baseMidSeg.bodyPose.pelvisOffset.x, 2);
   });
+
+  it('suppresses directional auto-walk inside spans bounded by source: "mocap" keyframes', () => {
+    const project = createDemoChoreography();
+    delete project.stepClips;
+    const neutralPose = project.keyframes[0].poses.p1.bodyPose!;
+    project.poseTracks = {
+      p1: [
+        {
+          id: 'm1',
+          timeSec: 1.0,
+          easing: 'linear',
+          source: 'mocap',
+          name: 'Mocap 1',
+          pose: neutralPose,
+        },
+        {
+          id: 'm2',
+          timeSec: 3.0,
+          easing: 'linear',
+          source: 'mocap',
+          name: 'Mocap 2',
+          pose: neutralPose,
+        },
+      ],
+    };
+
+    const motion = { speedMs: 2.0, travelDx: 1, travelDy: 0, facingDeg: 0 };
+    const insideWithMotion = evaluatePerformerBodyPoseAtTime(project, 'p1', 2.0, motion);
+    const insideStatic = evaluatePerformerBodyPoseAtTime(project, 'p1', 2.0);
+    expect(insideWithMotion.bodyPose).toEqual(insideStatic.bodyPose);
+
+    const outsideWithMotion = evaluatePerformerBodyPoseAtTime(project, 'p1', 6.0, motion);
+    const outsideStatic = evaluatePerformerBodyPoseAtTime(project, 'p1', 6.0);
+    expect(outsideWithMotion.bodyPose.pelvisOffset.x).not.toBeCloseTo(
+      outsideStatic.bodyPose.pelvisOffset.x,
+      2,
+    );
+  });
 });
