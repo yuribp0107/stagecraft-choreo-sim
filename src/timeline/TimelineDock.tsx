@@ -16,7 +16,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
-import { computeTapTempo } from '../engine/index.ts';
+import { computeTapTempo, getDanceStepPresetMeta } from '../engine/index.ts';
 import { getProjectDurationSec } from '../engine/motionEngine.ts';
 import {
   beatToSeconds,
@@ -106,7 +106,14 @@ export function TimelineDock({
   const isPlaying = useChoreoStore((s) => s.isPlaying);
   const playbackRate = useChoreoStore((s) => s.playbackRate);
   const selectedKeyframeId = useChoreoStore((s) => s.selectedKeyframeId);
+  const selectedPerformerId = useChoreoStore((s) => s.selectedPerformerId);
   const metronomeEnabled = useChoreoStore((s) => s.metronomeEnabled);
+  const selectedPoseTrack = selectedPerformerId
+    ? (project.poseTracks?.[selectedPerformerId] ?? [])
+    : [];
+  const selectedStepClips = selectedPerformerId
+    ? (project.stepClips?.[selectedPerformerId] ?? [])
+    : [];
 
   const setCurrentTimeSec = useChoreoStore((s) => s.setCurrentTimeSec);
   const setIsPlaying = useChoreoStore((s) => s.setIsPlaying);
@@ -997,6 +1004,45 @@ export function TimelineDock({
                   aria-label={label}
                   onClick={() => handleJumpToMarker(collision.timeSec)}
                   className="absolute top-1 z-20 h-2.5 w-2.5 -translate-x-1/2 cursor-pointer rounded-full border border-[#0A0D12] bg-[#EF4444] shadow-sm transition-transform hover:scale-125 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#22D3EE]"
+                  style={{ left: `${pct}%` }}
+                />
+              );
+            })}
+
+            {/* Cyclic dance step clip bars for selected dancer */}
+            {selectedStepClips.map((clip) => {
+              const leftPct = Math.max(0, Math.min(100, (clip.startTimeSec / rulerDuration) * 100));
+              const endPct = Math.max(leftPct, Math.min(100, (clip.endTimeSec / rulerDuration) * 100));
+              const widthPct = Math.max(0.8, endPct - leftPct);
+              const meta = getDanceStepPresetMeta(clip.presetId);
+              const label = `${meta.name} (${formatSeconds(clip.startTimeSec)} – ${formatSeconds(clip.endTimeSec)}, ${clip.beatsPerCycle} beats)`;
+              return (
+                <button
+                  key={clip.id}
+                  type="button"
+                  data-testid={`timeline-step-bar-${clip.id}`}
+                  title={label}
+                  aria-label={label}
+                  onClick={() => handleJumpToMarker(clip.startTimeSec)}
+                  className="absolute top-0.5 z-10 h-1.5 cursor-pointer rounded-sm bg-[#10B981]/65 transition-colors hover:bg-[#10B981] focus-visible:outline-2 focus-visible:outline-[#10B981]"
+                  style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                />
+              );
+            })}
+
+            {/* Intermediate body-pose markers for selected dancer */}
+            {selectedPoseTrack.map((poseKf) => {
+              const pct = Math.max(0, Math.min(100, (poseKf.timeSec / rulerDuration) * 100));
+              const label = `Pose intermedia: ${poseKf.name ?? poseKf.pose.presetName ?? 'Pose'} (${formatSeconds(poseKf.timeSec)})`;
+              return (
+                <button
+                  key={poseKf.id}
+                  type="button"
+                  data-testid={`timeline-pose-marker-${poseKf.id}`}
+                  title={label}
+                  aria-label={label}
+                  onClick={() => handleJumpToMarker(poseKf.timeSec)}
+                  className="absolute bottom-1 z-20 h-2.5 w-2.5 -translate-x-1/2 cursor-pointer rounded-full border border-[#0A0D12] bg-[#A855F7] shadow-sm transition-transform hover:scale-125 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#A855F7]"
                   style={{ left: `${pct}%` }}
                 />
               );

@@ -49,6 +49,124 @@ export interface Performer {
   radiusMeters: number;
 }
 
+export interface Vec3Meters {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export type SkeletonJointId =
+  | 'pelvis'
+  | 'spine'
+  | 'chest'
+  | 'head'
+  | 'shoulderL'
+  | 'elbowL'
+  | 'handL'
+  | 'shoulderR'
+  | 'elbowR'
+  | 'handR'
+  | 'hipL'
+  | 'kneeL'
+  | 'footL'
+  | 'hipR'
+  | 'kneeR'
+  | 'footR';
+
+export type DraggableJointId =
+  | 'pelvis'
+  | 'chest'
+  | 'head'
+  | 'elbowL'
+  | 'handL'
+  | 'elbowR'
+  | 'handR'
+  | 'kneeL'
+  | 'footL'
+  | 'kneeR'
+  | 'footR';
+
+export interface BodyPose {
+  /** Pelvis offset from base standing height (x: +left/-right, y: height delta, z: +forward/-back). */
+  pelvisOffset: Vec3Meters;
+  /** Torso lateral tilt deg (-45..45, + toward dancer left), forward lean deg (-45..60), twist deg (-65..65). */
+  torsoTiltDeg: number;
+  torsoLeanDeg: number;
+  torsoTwistDeg: number;
+  /** Head lateral tilt deg (-35..35) and turn deg (-60..60). */
+  headTiltDeg: number;
+  headTurnDeg: number;
+  /** Extra local spin/yaw offset in deg (-360..360) independent of Stage 2D facingDeg. */
+  rootYawDeg: number;
+  /** Shoulder-anchored torso-local hand targets (meters). */
+  handL: Vec3Meters;
+  handR: Vec3Meters;
+  /** Ground-anchored dancer-local foot targets (meters, y >= 0). */
+  footL: Vec3Meters;
+  footR: Vec3Meters;
+  /** Optional pole twist angles (radians, -PI..PI) for manual elbow/knee orientation. */
+  elbowPoleL?: number;
+  elbowPoleR?: number;
+  kneePoleL?: number;
+  kneePoleR?: number;
+  /** Optional descriptive label (e.g., "Brazos Arriba"). */
+  presetName?: string;
+}
+
+export type SkeletonWorldJoints = Record<SkeletonJointId, Vec3Meters>;
+
+export interface BodyPoseKeyframe {
+  id: string;
+  timeSec: number;
+  easing: EasingType;
+  name?: string;
+  pose: BodyPose;
+}
+
+export type StaticPosePresetId =
+  | 'neutral'
+  | 'arms-up'
+  | 't-pose'
+  | 'lunge-right'
+  | 'lunge-left'
+  | 'jump-star'
+  | 'crouch-low'
+  | 'arabesque'
+  | 'hip-pop'
+  | 'finale-hit';
+
+export type DanceStepPresetId =
+  | 'basic-groove'
+  | 'side-step'
+  | 'box-step'
+  | 'spin-turn'
+  | 'jump-pop'
+  | 'arm-wave'
+  | 'walk-stride'
+  | 'vogue-hit';
+
+export interface DanceStepClip {
+  id: string;
+  presetId: DanceStepPresetId;
+  startTimeSec: number;
+  endTimeSec: number;
+  beatsPerCycle: number;
+  intensity: number;
+  mirrored?: boolean;
+}
+
+export type PoseStudioViewScope = 'solo' | 'group';
+export type PoseStudioCameraPreset = 'front' | 'three-quarter' | 'side' | 'back';
+
+export interface BodyPoseArmHint {
+  /** Local 2D arm reach offsets (meters) relative to dancer center for subtle top-down cues. */
+  leftX: number;
+  leftZ: number;
+  rightX: number;
+  rightZ: number;
+  elevationNorm: number;
+}
+
 export interface PerformerPose {
   x: number;
   y: number;
@@ -59,6 +177,8 @@ export interface PerformerPose {
    * When omitted, the transition is linear (control point defaults to chord midpoint).
    */
   controlPoint?: BezierControlPoint;
+  /** Optional articulated body pose anchored to this stage keyframe. */
+  bodyPose?: BodyPose;
 }
 
 export interface Keyframe {
@@ -78,6 +198,10 @@ export interface ChoreographyProject {
   audio: AudioConfig;
   performers: Performer[];
   keyframes: Keyframe[];
+  /** Optional intermediate body-pose tracks per performer id. */
+  poseTracks?: Record<string, BodyPoseKeyframe[]>;
+  /** Optional cyclic dance step clips per performer id. */
+  stepClips?: Record<string, DanceStepClip[]>;
 }
 
 export interface EightCountPosition {
@@ -94,6 +218,9 @@ export interface EvaluatedPerformerState {
   facingDeg: number;
   speedMs: number;
   isMoving: boolean;
+  bodyPose: BodyPose;
+  activeStepName?: string;
+  armHint: BodyPoseArmHint;
 }
 
 export interface FrameSnapshot {
@@ -245,6 +372,10 @@ export interface VideoExportOptions {
   includeAudio: boolean;
   includeMetronome: boolean;
   playbackRate: PlaybackRate;
+  exportSource?: 'stage-2d' | 'pose-studio';
+  poseStudioScope?: PoseStudioViewScope;
+  poseStudioCameraYawDeg?: number;
+  poseStudioPerformerId?: string | null;
 }
 
 export interface VideoExportProgress {

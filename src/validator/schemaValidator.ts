@@ -1,16 +1,31 @@
 import type {
   AudioConfig,
   BezierControlPoint,
+  BodyPose,
+  BodyPoseKeyframe,
   ChoreographyProject,
+  DanceStepClip,
+  DanceStepPresetId,
   EasingType,
   Keyframe,
   Performer,
   PerformerPose,
   SchemaValidationResult,
   StageConfig,
+  Vec3Meters,
 } from '../types/choreography.ts';
 
 const VALID_EASINGS = new Set<EasingType>(['linear', 'easeInOutQuad', 'easeInOutCubic']);
+const VALID_STEP_PRESETS = new Set<DanceStepPresetId>([
+  'basic-groove',
+  'side-step',
+  'box-step',
+  'spin-turn',
+  'jump-pop',
+  'arm-wave',
+  'walk-stride',
+  'vogue-hit',
+]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -22,6 +37,103 @@ function isFiniteNumber(value: unknown): value is number {
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
+}
+
+function validateVec3(raw: unknown, path: string, errors: string[]): Vec3Meters | null {
+  if (!isRecord(raw) || !isFiniteNumber(raw.x) || !isFiniteNumber(raw.y) || !isFiniteNumber(raw.z)) {
+    errors.push(`${path} must be an object with finite numeric x, y, z.`);
+    return null;
+  }
+  return { x: raw.x, y: raw.y, z: raw.z };
+}
+
+function validateBodyPose(raw: unknown, path: string, errors: string[]): BodyPose | undefined {
+  if (!isRecord(raw)) {
+    errors.push(`${path} must be an object.`);
+    return undefined;
+  }
+
+  const pelvisOffset = validateVec3(raw.pelvisOffset, `${path}.pelvisOffset`, errors);
+  const handL = validateVec3(raw.handL, `${path}.handL`, errors);
+  const handR = validateVec3(raw.handR, `${path}.handR`, errors);
+  const footL = validateVec3(raw.footL, `${path}.footL`, errors);
+  const footR = validateVec3(raw.footR, `${path}.footR`, errors);
+
+  if (footL && footL.y < -0.05) {
+    errors.push(`${path}.footL.y must be >= -0.05.`);
+  }
+  if (footR && footR.y < -0.05) {
+    errors.push(`${path}.footR.y must be >= -0.05.`);
+  }
+
+  const requiredAngles: ReadonlyArray<
+    'torsoTiltDeg' | 'torsoLeanDeg' | 'torsoTwistDeg' | 'headTiltDeg' | 'headTurnDeg' | 'rootYawDeg'
+  > = [
+    'torsoTiltDeg',
+    'torsoLeanDeg',
+    'torsoTwistDeg',
+    'headTiltDeg',
+    'headTurnDeg',
+    'rootYawDeg',
+  ];
+  for (const key of requiredAngles) {
+    if (!isFiniteNumber(raw[key])) {
+      errors.push(`${path}.${key} must be a finite number.`);
+    }
+  }
+
+  const optionalPoles: ReadonlyArray<'elbowPoleL' | 'elbowPoleR' | 'kneePoleL' | 'kneePoleR'> = [
+    'elbowPoleL',
+    'elbowPoleR',
+    'kneePoleL',
+    'kneePoleR',
+  ];
+  for (const key of optionalPoles) {
+    if (raw[key] !== undefined && !isFiniteNumber(raw[key])) {
+      errors.push(`${path}.${key} must be a finite number when provided.`);
+    }
+  }
+
+  if (raw.presetName !== undefined && !isNonEmptyString(raw.presetName)) {
+    errors.push(`${path}.presetName must be a non-empty string when provided.`);
+  }
+
+  if (
+    !pelvisOffset ||
+    !handL ||
+    !handR ||
+    !footL ||
+    !footR ||
+    !isFiniteNumber(raw.torsoTiltDeg) ||
+    !isFiniteNumber(raw.torsoLeanDeg) ||
+    !isFiniteNumber(raw.torsoTwistDeg) ||
+    !isFiniteNumber(raw.headTiltDeg) ||
+    !isFiniteNumber(raw.headTurnDeg) ||
+    !isFiniteNumber(raw.rootYawDeg)
+  ) {
+    return undefined;
+  }
+
+  const validated: BodyPose = {
+    pelvisOffset,
+    torsoTiltDeg: raw.torsoTiltDeg,
+    torsoLeanDeg: raw.torsoLeanDeg,
+    torsoTwistDeg: raw.torsoTwistDeg,
+    headTiltDeg: raw.headTiltDeg,
+    headTurnDeg: raw.headTurnDeg,
+    rootYawDeg: raw.rootYawDeg,
+    handL,
+    handR,
+    footL,
+    footR,
+    ...(isFiniteNumber(raw.elbowPoleL) ? { elbowPoleL: raw.elbowPoleL } : {}),
+    ...(isFiniteNumber(raw.elbowPoleR) ? { elbowPoleR: raw.elbowPoleR } : {}),
+    ...(isFiniteNumber(raw.kneePoleL) ? { kneePoleL: raw.kneePoleL } : {}),
+    ...(isFiniteNumber(raw.kneePoleR) ? { kneePoleR: raw.kneePoleR } : {}),
+    ...(isNonEmptyString(raw.presetName) ? { presetName: raw.presetName } : {}),
+  };
+
+  return validated;
 }
 
 export function validateChoreographyProject(input: unknown): SchemaValidationResult {
@@ -248,11 +360,20 @@ export function validateChoreographyProject(input: unknown): SchemaValidationRes
             }
             cp = { x: rawPose.controlPoint.x, y: rawPose.controlPoint.y };
           }
+          let bodyPose: BodyPose | undefined;
+          if (rawPose.bodyPose !== undefined) {
+            bodyPose = validateBodyPose(
+              rawPose.bodyPose,
+              `keyframes[${idx}].poses["${pid}"].bodyPose`,
+              errors,
+            );
+          }
           poses[pid] = {
             x: rawPose.x,
             y: rawPose.y,
             facingDeg: rawPose.facingDeg,
             ...(cp ? { controlPoint: cp } : {}),
+            ...(bodyPose ? { bodyPose } : {}),
           };
         }
       }
@@ -275,6 +396,162 @@ export function validateChoreographyProject(input: unknown): SchemaValidationRes
     });
   }
 
+  // Optional poseTracks validation (sorts each performer's track ascending)
+  let poseTracks: Record<string, BodyPoseKeyframe[]> | undefined;
+  if (input.poseTracks !== undefined) {
+    if (!isRecord(input.poseTracks)) {
+      errors.push('Project "poseTracks" must be an object mapping performer id to pose arrays.');
+    } else {
+      poseTracks = {};
+      for (const [pid, rawList] of Object.entries(input.poseTracks)) {
+        if (!Array.isArray(rawList)) {
+          errors.push(`poseTracks["${pid}"] must be an array.`);
+          continue;
+        }
+        const items: BodyPoseKeyframe[] = [];
+        const poseIds = new Set<string>();
+        rawList.forEach((rawItem, idx) => {
+          const itemPath = `poseTracks["${pid}"][${idx}]`;
+          if (!isRecord(rawItem)) {
+            errors.push(`${itemPath} must be an object.`);
+            return;
+          }
+          if (!isNonEmptyString(rawItem.id)) {
+            errors.push(`${itemPath}.id must be a non-empty string.`);
+          } else if (poseIds.has(rawItem.id)) {
+            errors.push(`Duplicate pose keyframe id "${rawItem.id}" in poseTracks["${pid}"].`);
+          } else {
+            poseIds.add(rawItem.id);
+          }
+          if (!isFiniteNumber(rawItem.timeSec) || rawItem.timeSec < 0) {
+            errors.push(`${itemPath}.timeSec must be a non-negative finite number.`);
+          }
+          if (
+            typeof rawItem.easing !== 'string' ||
+            !VALID_EASINGS.has(rawItem.easing as EasingType)
+          ) {
+            errors.push(
+              `${itemPath}.easing must be one of: linear, easeInOutQuad, easeInOutCubic.`,
+            );
+          }
+          if (rawItem.name !== undefined && !isNonEmptyString(rawItem.name)) {
+            errors.push(`${itemPath}.name must be a non-empty string when provided.`);
+          }
+          const validatedPose = validateBodyPose(rawItem.pose, `${itemPath}.pose`, errors);
+          if (
+            isNonEmptyString(rawItem.id) &&
+            isFiniteNumber(rawItem.timeSec) &&
+            rawItem.timeSec >= 0 &&
+            typeof rawItem.easing === 'string' &&
+            VALID_EASINGS.has(rawItem.easing as EasingType) &&
+            validatedPose
+          ) {
+            items.push({
+              id: rawItem.id,
+              timeSec: rawItem.timeSec,
+              easing: rawItem.easing as EasingType,
+              ...(isNonEmptyString(rawItem.name) ? { name: rawItem.name } : {}),
+              pose: validatedPose,
+            });
+          }
+        });
+        items.sort((a, b) => a.timeSec - b.timeSec);
+        poseTracks[pid] = items;
+      }
+    }
+  }
+
+  // Optional stepClips validation (sorts each performer's clips ascending)
+  let stepClips: Record<string, DanceStepClip[]> | undefined;
+  if (input.stepClips !== undefined) {
+    if (!isRecord(input.stepClips)) {
+      errors.push('Project "stepClips" must be an object mapping performer id to clip arrays.');
+    } else {
+      stepClips = {};
+      for (const [pid, rawList] of Object.entries(input.stepClips)) {
+        if (!Array.isArray(rawList)) {
+          errors.push(`stepClips["${pid}"] must be an array.`);
+          continue;
+        }
+        const clips: DanceStepClip[] = [];
+        const clipIds = new Set<string>();
+        rawList.forEach((rawClip, idx) => {
+          const clipPath = `stepClips["${pid}"][${idx}]`;
+          if (!isRecord(rawClip)) {
+            errors.push(`${clipPath} must be an object.`);
+            return;
+          }
+          if (!isNonEmptyString(rawClip.id)) {
+            errors.push(`${clipPath}.id must be a non-empty string.`);
+          } else if (clipIds.has(rawClip.id)) {
+            errors.push(`Duplicate step clip id "${rawClip.id}" in stepClips["${pid}"].`);
+          } else {
+            clipIds.add(rawClip.id);
+          }
+          if (
+            typeof rawClip.presetId !== 'string' ||
+            !VALID_STEP_PRESETS.has(rawClip.presetId as DanceStepPresetId)
+          ) {
+            errors.push(`${clipPath}.presetId is not a supported dance step preset.`);
+          }
+          if (!isFiniteNumber(rawClip.startTimeSec) || rawClip.startTimeSec < 0) {
+            errors.push(`${clipPath}.startTimeSec must be a non-negative finite number.`);
+          }
+          if (
+            !isFiniteNumber(rawClip.endTimeSec) ||
+            (isFiniteNumber(rawClip.startTimeSec) && rawClip.endTimeSec <= rawClip.startTimeSec)
+          ) {
+            errors.push(`${clipPath}.endTimeSec must be greater than startTimeSec.`);
+          }
+          if (
+            !isFiniteNumber(rawClip.beatsPerCycle) ||
+            rawClip.beatsPerCycle <= 0 ||
+            rawClip.beatsPerCycle > 32
+          ) {
+            errors.push(`${clipPath}.beatsPerCycle must be a finite number in (0, 32].`);
+          }
+          if (
+            !isFiniteNumber(rawClip.intensity) ||
+            rawClip.intensity < 0.1 ||
+            rawClip.intensity > 2.0
+          ) {
+            errors.push(`${clipPath}.intensity must be a finite number in [0.1, 2.0].`);
+          }
+          if (rawClip.mirrored !== undefined && typeof rawClip.mirrored !== 'boolean') {
+            errors.push(`${clipPath}.mirrored must be a boolean when provided.`);
+          }
+          if (
+            isNonEmptyString(rawClip.id) &&
+            typeof rawClip.presetId === 'string' &&
+            VALID_STEP_PRESETS.has(rawClip.presetId as DanceStepPresetId) &&
+            isFiniteNumber(rawClip.startTimeSec) &&
+            rawClip.startTimeSec >= 0 &&
+            isFiniteNumber(rawClip.endTimeSec) &&
+            rawClip.endTimeSec > rawClip.startTimeSec &&
+            isFiniteNumber(rawClip.beatsPerCycle) &&
+            rawClip.beatsPerCycle > 0 &&
+            rawClip.beatsPerCycle <= 32 &&
+            isFiniteNumber(rawClip.intensity) &&
+            rawClip.intensity >= 0.1 &&
+            rawClip.intensity <= 2.0
+          ) {
+            clips.push({
+              id: rawClip.id,
+              presetId: rawClip.presetId as DanceStepPresetId,
+              startTimeSec: rawClip.startTimeSec,
+              endTimeSec: rawClip.endTimeSec,
+              beatsPerCycle: rawClip.beatsPerCycle,
+              intensity: rawClip.intensity,
+              ...(typeof rawClip.mirrored === 'boolean' ? { mirrored: rawClip.mirrored } : {}),
+            });
+          }
+        });
+        clips.sort((a, b) => a.startTimeSec - b.startTimeSec);
+        stepClips[pid] = clips;
+      }
+    }
+  }
+
   if (errors.length > 0 || !stage || !audio) {
     return { ok: false, errors };
   }
@@ -287,6 +564,8 @@ export function validateChoreographyProject(input: unknown): SchemaValidationRes
     audio,
     performers,
     keyframes,
+    ...(poseTracks !== undefined ? { poseTracks } : {}),
+    ...(stepClips !== undefined ? { stepClips } : {}),
   };
 
   return { ok: true, project };

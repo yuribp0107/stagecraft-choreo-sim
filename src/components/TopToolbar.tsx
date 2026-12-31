@@ -6,17 +6,17 @@ import {
   FlipHorizontal2,
   Grid3x3,
   Layers,
+  PersonStanding,
   Redo2,
   RotateCcw,
   Shield,
-  Sparkles,
   Spline,
   Undo2,
   Video,
 } from 'lucide-react';
 import { useChoreoStore, type OverlayKey } from '../store/useChoreoStore.ts';
 
-export type WorkspaceArm = 'stage' | 'vfx-breakdown';
+export type WorkspaceArm = 'stage' | 'pose-studio';
 
 interface TopToolbarProps {
   activeArm: WorkspaceArm;
@@ -89,10 +89,10 @@ export function TopToolbar({
   const isMirror = viewMode === 'mirror';
 
   return (
-    <header className="flex h-13 shrink-0 items-center justify-between gap-3 border-b border-[#243042] bg-[#11161F] px-3.5 text-[#F1F5F9]">
+    <header className="flex h-13 shrink-0 items-center justify-between gap-2 border-b border-[#243042] bg-[#11161F] px-3 text-[#F1F5F9]">
       {/* Brand mark & editable project title */}
-      <div className="flex min-w-0 items-center gap-3">
-        <div className="flex shrink-0 items-center gap-2">
+      <div className="flex min-w-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5">
           <span
             aria-hidden="true"
             className="flex h-7 w-7 items-center justify-center rounded-md border border-[#22D3EE]/40 bg-[#22D3EE]/10 text-[#22D3EE]"
@@ -127,17 +127,17 @@ export function TopToolbar({
           </button>
           <button
             type="button"
-            data-testid="arm-vfx-btn"
-            aria-pressed={activeArm === 'vfx-breakdown'}
-            onClick={() => onChangeArm('vfx-breakdown')}
+            data-testid="arm-pose-studio-btn"
+            aria-pressed={activeArm === 'pose-studio'}
+            onClick={() => onChangeArm('pose-studio')}
             className={`flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-xs font-medium transition-colors ${
-              activeArm === 'vfx-breakdown'
-                ? 'bg-[#FF8C24]/20 text-[#FFF3C4]'
-                : 'text-[#94A3B8] hover:text-[#FDE68A]'
+              activeArm === 'pose-studio'
+                ? 'bg-[#22D3EE]/20 text-[#67E8F9]'
+                : 'text-[#94A3B8] hover:text-[#67E8F9]'
             }`}
           >
-            <Sparkles className="h-3 w-3 text-[#FF8C24]" aria-hidden="true" />
-            <span>VFX Breakdown 9:16</span>
+            <PersonStanding className="h-3.5 w-3.5 text-[#22D3EE]" aria-hidden="true" />
+            <span>Estudio de Poses</span>
           </button>
         </div>
 
@@ -155,12 +155,12 @@ export function TopToolbar({
               e.currentTarget.blur();
             }
           }}
-          className="hidden w-44 min-w-0 rounded-md border border-transparent bg-transparent px-2 py-1 text-xs font-medium text-[#CBD5E1] transition-colors hover:border-[#243042] hover:bg-[#18202C] focus:border-[#22D3EE] focus:bg-[#18202C] focus:text-[#F1F5F9] focus:outline-none md:block"
+          className="hidden w-36 min-w-0 rounded-md border border-transparent bg-transparent px-1.5 py-1 text-xs font-medium text-[#CBD5E1] transition-colors hover:border-[#243042] hover:bg-[#18202C] focus:border-[#22D3EE] focus:bg-[#18202C] focus:text-[#F1F5F9] focus:outline-none md:block 2xl:w-44"
         />
 
         {activeArm === 'stage' && (
           <span
-            className={`hidden shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium xl:inline-flex ${
+            className={`hidden shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium 2xl:inline-flex ${
               collisionCount > 0
                 ? 'border-[#EF4444]/40 bg-[#EF4444]/10 text-[#FCA5A5]'
                 : 'border-[#10B981]/35 bg-[#10B981]/10 text-[#6EE7B7]'
@@ -185,21 +185,21 @@ export function TopToolbar({
 
       {/* View mode & stage layer toggles (Stage 2D arm only) */}
       {activeArm === 'stage' && (
-        <div className="flex items-center gap-2 overflow-x-auto">
+        <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
             data-testid="mirror-view-toggle"
             aria-pressed={isMirror}
             onClick={toggleViewMode}
             title={isMirror ? 'Switch to Audience View' : 'Switch to Mirror (Rehearsal) View'}
-            className={`flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#22D3EE] ${
+            className={`flex shrink-0 cursor-pointer items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#22D3EE] ${
               isMirror
                 ? 'border-[#F59E0B]/60 bg-[#F59E0B]/15 text-[#FDE68A]'
                 : 'border-[#243042] bg-[#18202C] text-[#CBD5E1] hover:border-[#334155] hover:text-[#F1F5F9]'
             }`}
           >
             <FlipHorizontal2 className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{isMirror ? 'Mirror View' : 'Audience View'}</span>
+            <span>{isMirror ? 'Mirror' : 'Audience'}</span>
           </button>
 
           <span aria-hidden="true" className="h-4 w-px shrink-0 bg-[#243042]" />
@@ -214,7 +214,7 @@ export function TopToolbar({
                   aria-pressed={active}
                   title={title}
                   onClick={() => toggleOverlay(key)}
-                  className={`flex cursor-pointer items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#22D3EE] ${
+                  className={`flex cursor-pointer items-center gap-1 rounded-md border px-1.5 py-1 text-[11px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#22D3EE] ${
                     active
                       ? 'border-[#22D3EE]/50 bg-[#22D3EE]/12 text-[#67E8F9]'
                       : 'border-[#243042] bg-[#0D131C] text-[#94A3B8] hover:border-[#334155] hover:text-[#CBD5E1]'
