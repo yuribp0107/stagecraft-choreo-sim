@@ -247,38 +247,196 @@ async function yieldToEventLoop(): Promise<void> {
   });
 }
 
-function createHiddenVideo(url: string, signal?: AbortSignal): Promise<HTMLVideoElement> {
+export const MAX_INFERENCE_DIMENSION = 960;
+
+export function computeStagingCanvasSize(
+  videoWidth: number,
+  videoHeight: number,
+  maxDimension: number = MAX_INFERENCE_DIMENSION,
+): { width: number; height: number } {
+  if (
+    !Number.isFinite(videoWidth) ||
+    !Number.isFinite(videoHeight) ||
+    videoWidth <= 0 ||
+    videoHeight <= 0 ||
+    !Number.isFinite(maxDimension) ||
+    maxDimension < 2
+  ) {
+    throw new Error('Dimensiones de video inválidas para inferencia.');
+  }
+
+  const maxEven = Math.max(2, Math.floor(maxDimension / 2) * 2);
+  const longest = Math.max(videoWidth, videoHeight);
+  const scale = longest > maxDimension ? maxDimension / longest : 1;
+  const toEven = (value: number) => Math.min(maxEven, Math.max(2, Math.round(value / 2) * 2));
+
+  return {
+    width: toEven(videoWidth * scale),
+    height: toEven(videoHeight * scale),
+  };
+}
+
+export function formatZeroDimensionsVideoError(fileName?: string): string {
+  const label = fileName ? ` "${fileName}"` : '';
+  return `No se pudo decodificar la pista de video${label} en este navegador (resolución detectada 0×0). Esto suele ocurrir con videos HEVC/H.265 (por ejemplo, .MOV o algunos .MP4 grabados en iPhone) o códecs no soportados. Exporta o convierte el archivo a MP4 (H.264) o WebM (o prueba en Safari si es un .MOV de iPhone).`;
+}
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof DOMException && err.name === 'AbortError';
+}
+
+export function formatMediaPipeError(err: unknown, fileName?: string): Error {
+  if (isAbortError(err)) {
+    return err as Error;
+  }
+  const raw = err instanceof Error ? err.message : String(err ?? '');
+  if (/roi->width\s*>\s*0|roi width and height must be > 0|zero dimensions/i.test(raw)) {
+    return new Error(formatZeroDimensionsVideoError(fileName));
+  }
+  if (/webgl|gl_context|shader|texture/i.test(raw)) {
+    return new Error(
+      'Error de WebGL/GPU al procesar el video en este navegador. Prueba cambiando el Procesador a "CPU (WASM)".',
+    );
+  }
+  if (/failed to fetch|network|cors|load.*wasm|404/i.test(raw)) {
+    return new Error(
+      'No se pudo descargar el modelo de MediaPipe desde la red. Verifica tu conexión a internet e inténtalo nuevamente.',
+    );
+  }
+  return err instanceof Error ? err : new Error(raw || 'Ocurrió un error al analizar el video.');
+}
+
+function disposeVideo(video: HTMLVideoElement): void {
+  try {
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+  } catch {
+    // Ignore cleanup errors on partially initialized video elements.
+  }
+  try {
+    video.remove();
+  } catch {
+    // Ignore detach errors if the element was not mounted.
+  }
+}
+
+function isVideoFrameReady(video: HTMLVideoElement): boolean {
+  return video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0;
+}
+
+function createHiddenVideo(
+  url: string,
+  fileName?: string,
+  signal?: AbortSignal,
+): Promise<HTMLVideoElement> {
   return new Promise((resolve, reject) => {
-    throwIfAborted(signal);
+    try {
+      throwIfAborted(signal);
+    } catch (err) {
+      reject(err);
+      return;
+    }
+
     const video = document.createElement('video');
     video.muted = true;
     video.playsInline = true;
     video.preload = 'auto';
     video.crossOrigin = 'anonymous';
-    video.src = url;
+    video.setAttribute('aria-hidden', 'true');
+    video.tabIndex = -1;
+    video.style.position = 'fixed';
+    video.style.left = '-9999px';
+    video.style.top = '-9999px';
+    video.style.width = '2px';
+    video.style.height = '2px';
+    video.style.opacity = '0';
+    video.style.pointerEvents = 'none';
+
+    if (typeof document !== 'undefined' && document.body) {
+      document.body.appendChild(video);
+    }
+
+    let settled = false;
+    let zeroDimTimer: ReturnType<typeof setTimeout> | null = null;
+    const hardTimer = setTimeout(() => {
+      if (video.videoWidth <= 0 || video.videoHeight <= 0) {
+        fail(new Error(formatZeroDimensionsVideoError(fileName)));
+      } else {
+        fail(
+          new Error(
+            'Tiempo de espera agotado al preparar el video para análisis. Prueba con MP4 (H.264) o WebM.',
+          ),
+        );
+      }
+    }, 15000);
 
     const cleanup = () => {
-      video.removeEventListener('loadeddata', onLoaded);
+      clearTimeout(hardTimer);
+      if (zeroDimTimer !== null) {
+        clearTimeout(zeroDimTimer);
+        zeroDimTimer = null;
+      }
+      video.removeEventListener('loadedmetadata', checkReady);
+      video.removeEventListener('loadeddata', onDataAvailable);
+      video.removeEventListener('canplay', onDataAvailable);
+      video.removeEventListener('resize', checkReady);
       video.removeEventListener('error', onError);
       signal?.removeEventListener('abort', onAbort);
     };
 
-    const onLoaded = () => {
+    const fail = (err: unknown) => {
+      if (settled) return;
+      settled = true;
       cleanup();
-      resolve(video);
-    };
-    const onError = () => {
-      cleanup();
-      reject(new Error('No se pudo cargar el video para análisis. Prueba con MP4 (H.264) o WebM.'));
-    };
-    const onAbort = () => {
-      cleanup();
-      reject(new DOMException('Análisis cancelado.', 'AbortError'));
+      disposeVideo(video);
+      reject(err);
     };
 
-    video.addEventListener('loadeddata', onLoaded, { once: true });
+    const checkReady = () => {
+      if (settled) return;
+      if (isVideoFrameReady(video)) {
+        settled = true;
+        cleanup();
+        video.width = video.videoWidth;
+        video.height = video.videoHeight;
+        resolve(video);
+      }
+    };
+
+    const onDataAvailable = () => {
+      if (settled) return;
+      if (isVideoFrameReady(video)) {
+        checkReady();
+        return;
+      }
+      if (zeroDimTimer === null && (video.videoWidth <= 0 || video.videoHeight <= 0)) {
+        zeroDimTimer = setTimeout(() => {
+          if (settled) return;
+          if (video.videoWidth <= 0 || video.videoHeight <= 0) {
+            fail(new Error(formatZeroDimensionsVideoError(fileName)));
+          } else {
+            checkReady();
+          }
+        }, 800);
+      }
+    };
+
+    const onError = () => {
+      fail(new Error('No se pudo cargar el video para análisis. Prueba con MP4 (H.264) o WebM.'));
+    };
+
+    const onAbort = () => {
+      fail(new DOMException('Análisis cancelado.', 'AbortError'));
+    };
+
+    video.addEventListener('loadedmetadata', checkReady);
+    video.addEventListener('loadeddata', onDataAvailable);
+    video.addEventListener('canplay', onDataAvailable);
+    video.addEventListener('resize', checkReady);
     video.addEventListener('error', onError, { once: true });
     signal?.addEventListener('abort', onAbort, { once: true });
+    video.src = url;
     video.load();
   });
 }
@@ -287,42 +445,80 @@ function seekVideoTo(
   video: HTMLVideoElement,
   targetSec: number,
   signal?: AbortSignal,
-): Promise<void> {
-  const duration = Number.isFinite(video.duration) ? video.duration : targetSec;
-  const clamped = Math.max(0, Math.min(Math.max(0, duration - 0.001), targetSec));
+): Promise<boolean> {
+  const safeMaxSec =
+    Number.isFinite(video.duration) && video.duration > 0
+      ? video.duration > 0.05
+        ? video.duration - 0.05
+        : 0
+      : targetSec;
+  const clamped = Math.max(0, Math.min(safeMaxSec, targetSec));
 
-  if (Math.abs(video.currentTime - clamped) < 1e-3 && video.readyState >= 2) {
-    return Promise.resolve();
+  if (Math.abs(video.currentTime - clamped) < 1e-3 && isVideoFrameReady(video)) {
+    return Promise.resolve(true);
   }
 
   return new Promise((resolve, reject) => {
-    throwIfAborted(signal);
-    let settled = false;
+    try {
+      throwIfAborted(signal);
+    } catch (err) {
+      reject(err);
+      return;
+    }
 
-    const finish = () => {
-      if (settled) return;
-      settled = true;
+    let settled = false;
+    let readyWaitTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const cleanup = () => {
       clearTimeout(timer);
+      if (readyWaitTimer !== null) {
+        clearTimeout(readyWaitTimer);
+        readyWaitTimer = null;
+      }
       video.removeEventListener('seeked', onSeeked);
+      video.removeEventListener('loadeddata', onFrameReady);
+      video.removeEventListener('canplay', onFrameReady);
       video.removeEventListener('error', onError);
       signal?.removeEventListener('abort', onAbort);
-      resolve();
+    };
+
+    const finish = (ready: boolean) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(ready);
     };
 
     const fail = (err: unknown) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
-      video.removeEventListener('seeked', onSeeked);
-      video.removeEventListener('error', onError);
-      signal?.removeEventListener('abort', onAbort);
+      cleanup();
       reject(err);
     };
 
-    const onSeeked = () => finish();
+    const onFrameReady = () => {
+      if (isVideoFrameReady(video)) {
+        finish(true);
+      }
+    };
+
+    const onSeeked = () => {
+      if (isVideoFrameReady(video)) {
+        finish(true);
+        return;
+      }
+      video.addEventListener('loadeddata', onFrameReady);
+      video.addEventListener('canplay', onFrameReady);
+      if (readyWaitTimer === null) {
+        readyWaitTimer = setTimeout(() => {
+          finish(isVideoFrameReady(video));
+        }, 500);
+      }
+    };
+
     const onError = () => fail(new Error('Error decodificando un cuadro del video.'));
     const onAbort = () => fail(new DOMException('Análisis cancelado.', 'AbortError'));
-    const timer = setTimeout(finish, 5000);
+    const timer = setTimeout(() => finish(isVideoFrameReady(video)), 4000);
 
     video.addEventListener('seeked', onSeeked, { once: true });
     video.addEventListener('error', onError, { once: true });
@@ -380,23 +576,49 @@ export async function extractPoseClipFromVideo(
     message: `Cargando modelo MediaPipe (${options.model})...`,
   });
 
-  const video = await createHiddenVideo(options.videoUrl, options.signal);
+  const video = await createHiddenVideo(options.videoUrl, options.fileName, options.signal);
   let landmarker: PoseLandmarkerInstance | null = null;
   let effectiveDelegate: 'GPU' | 'CPU' = options.delegate === 'cpu' ? 'CPU' : 'GPU';
+  let didFallbackToCpu = false;
 
   try {
     throwIfAborted(options.signal);
+
+    const sourceWidth = video.videoWidth;
+    const sourceHeight = video.videoHeight;
+    const staging = computeStagingCanvasSize(
+      sourceWidth,
+      sourceHeight,
+      MAX_INFERENCE_DIMENSION,
+    );
+    const frameCanvas = document.createElement('canvas');
+    frameCanvas.width = staging.width;
+    frameCanvas.height = staging.height;
+    const frameCtx = frameCanvas.getContext('2d');
+    if (!frameCtx) {
+      throw new Error('No se pudo inicializar el lienzo 2D para extraer cuadros del video.');
+    }
 
     if (options.delegate === 'auto') {
       try {
         landmarker = await createPoseLandmarker(options.model, 'GPU');
         effectiveDelegate = 'GPU';
-      } catch {
-        landmarker = await createPoseLandmarker(options.model, 'CPU');
-        effectiveDelegate = 'CPU';
+      } catch (gpuErr) {
+        if (isAbortError(gpuErr)) throw gpuErr;
+        try {
+          landmarker = await createPoseLandmarker(options.model, 'CPU');
+          effectiveDelegate = 'CPU';
+          didFallbackToCpu = true;
+        } catch (cpuErr) {
+          throw formatMediaPipeError(cpuErr, options.fileName);
+        }
       }
     } else {
-      landmarker = await createPoseLandmarker(options.model, effectiveDelegate);
+      try {
+        landmarker = await createPoseLandmarker(options.model, effectiveDelegate);
+      } catch (err) {
+        throw formatMediaPipeError(err, options.fileName);
+      }
     }
 
     const frames: MotionCaptureFrame[] = [];
@@ -406,8 +628,25 @@ export async function extractPoseClipFromVideo(
     for (let i = 0; i < sampleTimes.length; i++) {
       throwIfAborted(options.signal);
       const t = sampleTimes[i];
-      await seekVideoTo(video, t, options.signal);
+      const ready = await seekVideoTo(video, t, options.signal);
       throwIfAborted(options.signal);
+
+      if (!ready) {
+        droppedFrames++;
+        options.onProgress?.({
+          phase: 'analyzing',
+          progress: (i + 1) / sampleTimes.length,
+          currentFrame: i + 1,
+          totalFrames: sampleTimes.length,
+          effectiveDelegate,
+          message: `Analizando cuadro ${i + 1} / ${sampleTimes.length} (${effectiveDelegate})`,
+        });
+        await yieldToEventLoop();
+        continue;
+      }
+
+      frameCtx.clearRect(0, 0, frameCanvas.width, frameCanvas.height);
+      frameCtx.drawImage(video, 0, 0, frameCanvas.width, frameCanvas.height);
 
       const relSec = Math.max(0, Number((t - startSec).toFixed(4)));
       const tsMs = Math.max(Math.round(relSec * 1000), prevTsMs + 1);
@@ -415,23 +654,34 @@ export async function extractPoseClipFromVideo(
 
       let result;
       try {
-        result = landmarker.detectForVideo(video, tsMs);
+        result = landmarker.detectForVideo(frameCanvas, tsMs);
       } catch (err) {
-        if (options.delegate === 'auto' && effectiveDelegate === 'GPU' && i === 0) {
-          landmarker.close();
+        if (isAbortError(err)) throw err;
+        if (options.delegate === 'auto' && effectiveDelegate === 'GPU' && !didFallbackToCpu) {
+          didFallbackToCpu = true;
+          try {
+            landmarker.close();
+          } catch {
+            // Ignore close errors before recreating the CPU landmarker.
+          }
+          landmarker = null;
           options.onProgress?.({
             phase: 'loading-model',
-            progress: 0,
-            currentFrame: 0,
+            progress: i / sampleTimes.length,
+            currentFrame: i,
             totalFrames: sampleTimes.length,
             effectiveDelegate: 'CPU',
             message: 'WebGL falló en este equipo. Cambiando a CPU (WASM)...',
           });
-          landmarker = await createPoseLandmarker(options.model, 'CPU');
-          effectiveDelegate = 'CPU';
-          result = landmarker.detectForVideo(video, tsMs);
+          try {
+            landmarker = await createPoseLandmarker(options.model, 'CPU');
+            effectiveDelegate = 'CPU';
+            result = landmarker.detectForVideo(frameCanvas, tsMs);
+          } catch (retryErr) {
+            throw formatMediaPipeError(retryErr, options.fileName);
+          }
         } else {
-          throw err;
+          throw formatMediaPipeError(err, options.fileName);
         }
       }
 
@@ -482,8 +732,8 @@ export async function extractPoseClipFromVideo(
         ...(options.fileName ? { fileName: options.fileName } : {}),
         trimStartSec: Number(startSec.toFixed(3)),
         trimEndSec: Number(endSec.toFixed(3)),
-        ...(video.videoWidth > 0 ? { videoWidth: video.videoWidth } : {}),
-        ...(video.videoHeight > 0 ? { videoHeight: video.videoHeight } : {}),
+        ...(sourceWidth > 0 ? { videoWidth: sourceWidth } : {}),
+        ...(sourceHeight > 0 ? { videoHeight: sourceHeight } : {}),
       },
       frames,
     };
@@ -500,8 +750,6 @@ export async function extractPoseClipFromVideo(
     } catch {
       // Ignore double-close errors during cancellation cleanup.
     }
-    video.pause();
-    video.removeAttribute('src');
-    video.load();
+    disposeVideo(video);
   }
 }
