@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { retargetMotionClip } from '../../engine/motionRetargeter.ts';
 import {
   extractPoseClipFromVideo,
+  formatZeroDimensionsVideoError,
   type ExtractVideoPoseProgress,
 } from '../../mocap/mediapipeExtractor.ts';
 import { useChoreoStore } from '../../store/useChoreoStore.ts';
@@ -33,38 +34,158 @@ export const LONG_TRIM_WARN_SEC = 30;
 function readVideoMetadata(url: string, file: File): Promise<VideoMetaInfo> {
   return new Promise((resolve, reject) => {
     const video = document.createElement('video');
-    video.preload = 'metadata';
+    video.preload = 'auto';
     video.muted = true;
     video.playsInline = true;
-    video.src = url;
+    video.crossOrigin = 'anonymous';
+    video.setAttribute('aria-hidden', 'true');
+    video.tabIndex = -1;
+    video.style.position = 'fixed';
+    video.style.left = '-9999px';
+    video.style.top = '-9999px';
+    video.style.width = '2px';
+    video.style.height = '2px';
+    video.style.opacity = '0';
+    video.style.pointerEvents = 'none';
+
+    if (typeof document !== 'undefined' && document.body) {
+      document.body.appendChild(video);
+    }
+
+    let settled = false;
+    let graceTimer: ReturnType<typeof setTimeout> | null = null;
+    const hardTimer = setTimeout(() => {
+      if (video.videoWidth <= 0 || video.videoHeight <= 0) {
+        fail(new Error(formatZeroDimensionsVideoError(file.name)));
+      } else if (!Number.isFinite(video.duration) || video.duration <= 0) {
+        fail(
+          new Error(
+            'No se pudo leer la duración del video. Exporta el archivo como MP4 (H.264) o WebM.',
+          ),
+        );
+      } else {
+        fail(
+          new Error(
+            'Tiempo de espera agotado al leer los metadatos del video. Usa MP4 (H.264), WebM o MOV compatible.',
+          ),
+        );
+      }
+    }, 10000);
 
     const cleanup = () => {
-      video.removeEventListener('loadedmetadata', onLoaded);
+      clearTimeout(hardTimer);
+      if (graceTimer !== null) {
+        clearTimeout(graceTimer);
+        graceTimer = null;
+      }
+      video.removeEventListener('loadedmetadata', onMetadata);
+      video.removeEventListener('loadeddata', onDataAvailable);
+      video.removeEventListener('canplay', onDataAvailable);
+      video.removeEventListener('resize', checkReady);
+      video.removeEventListener('durationchange', checkReady);
       video.removeEventListener('error', onError);
+      try {
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+      } catch {
+        // Ignore cleanup errors on partially initialized video elements.
+      }
+      try {
+        video.remove();
+      } catch {
+        // Ignore detach errors if element was not mounted.
+      }
     };
 
-    const onLoaded = () => {
+    const fail = (err: Error) => {
+      if (settled) return;
+      settled = true;
       cleanup();
-      resolve({
-        fileName: file.name,
-        sizeBytes: file.size,
-        durationSec: Number.isFinite(video.duration) ? video.duration : 0,
-        width: video.videoWidth || 0,
-        height: video.videoHeight || 0,
-      });
+      reject(err);
+    };
+
+    const checkReady = () => {
+      if (settled) return;
+      if (
+        video.videoWidth > 0 &&
+        video.videoHeight > 0 &&
+        Number.isFinite(video.duration) &&
+        video.duration > 0
+      ) {
+        const meta: VideoMetaInfo = {
+          fileName: file.name,
+          sizeBytes: file.size,
+          durationSec: video.duration,
+          width: video.videoWidth,
+          height: video.videoHeight,
+        };
+        settled = true;
+        cleanup();
+        resolve(meta);
+      }
+    };
+
+    const evaluateAfterGrace = () => {
+      if (settled) return;
+      if (
+        video.videoWidth > 0 &&
+        video.videoHeight > 0 &&
+        Number.isFinite(video.duration) &&
+        video.duration > 0
+      ) {
+        checkReady();
+        return;
+      }
+      if (video.videoWidth <= 0 || video.videoHeight <= 0) {
+        fail(new Error(formatZeroDimensionsVideoError(file.name)));
+      } else {
+        fail(
+          new Error(
+            'No se pudo leer la duración del video. Exporta el archivo como MP4 (H.264) o WebM.',
+          ),
+        );
+      }
+    };
+
+    const armGraceTimer = (delayMs: number, shorten: boolean) => {
+      if (settled) return;
+      if (graceTimer !== null) {
+        if (!shorten) return;
+        clearTimeout(graceTimer);
+      }
+      graceTimer = setTimeout(evaluateAfterGrace, delayMs);
+    };
+
+    const onMetadata = () => {
+      checkReady();
+      if (!settled) {
+        armGraceTimer(1500, false);
+      }
+    };
+
+    const onDataAvailable = () => {
+      checkReady();
+      if (!settled) {
+        armGraceTimer(400, true);
+      }
     };
 
     const onError = () => {
-      cleanup();
-      reject(
+      fail(
         new Error(
           'No se pudieron leer los metadatos del video. Usa MP4 (H.264), WebM o MOV compatible.',
         ),
       );
     };
 
-    video.addEventListener('loadedmetadata', onLoaded, { once: true });
+    video.addEventListener('loadedmetadata', onMetadata);
+    video.addEventListener('loadeddata', onDataAvailable);
+    video.addEventListener('canplay', onDataAvailable);
+    video.addEventListener('resize', checkReady);
+    video.addEventListener('durationchange', checkReady);
     video.addEventListener('error', onError, { once: true });
+    video.src = url;
     video.load();
   });
 }
@@ -86,6 +207,7 @@ export function useMocapSession(open: boolean, onClose: () => void) {
 
   const abortRef = useRef<AbortController | null>(null);
   const objectUrlRef = useRef<string | null>(null);
+  const loadSeqRef = useRef(0);
 
   const [sourceTab, setSourceTab] = useState<MocapSourceTab>('video');
 
@@ -235,6 +357,11 @@ export function useMocapSession(open: boolean, onClose: () => void) {
 
   const selectVideoFile = useCallback(
     async (file: File) => {
+      const seq = ++loadSeqRef.current;
+      abortRef.current?.abort();
+      replaceObjectUrl(null);
+      setVideoFile(null);
+      setVideoMeta(null);
       setExtractError(null);
       setApplyError(null);
       setPreviewPlaying(false);
@@ -243,18 +370,25 @@ export function useMocapSession(open: boolean, onClose: () => void) {
       setEffectiveDelegate(null);
       setDroppedFrames(0);
       setElapsedMs(null);
+      setUseVideoAudio(false);
 
       const url = URL.createObjectURL(file);
-      replaceObjectUrl(url);
-      setVideoFile(file);
 
       try {
         const meta = await readVideoMetadata(url, file);
+        if (loadSeqRef.current !== seq) {
+          URL.revokeObjectURL(url);
+          return;
+        }
+        replaceObjectUrl(url);
+        setVideoFile(file);
         setVideoMeta(meta);
         setTrimStartSec(0);
         setTrimEndSec(Number(meta.durationSec.toFixed(2)));
-        setUseVideoAudio(false);
       } catch (err) {
+        URL.revokeObjectURL(url);
+        if (loadSeqRef.current !== seq) return;
+        setVideoFile(null);
         setVideoMeta(null);
         setExtractError(
           err instanceof Error ? err.message : 'No se pudo cargar el archivo de video.',
