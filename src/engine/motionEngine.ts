@@ -2,6 +2,7 @@ import {
   defaultControlPoint,
   evaluateInstantaneousSpeedMs,
   evaluateQuadraticBezier,
+  evaluateQuadraticBezierDerivative,
   hasDistinctControlPoint,
   interpolateAngleDeg,
   normalizeAngleDeg,
@@ -162,7 +163,13 @@ export function evaluateChoreographyAtTime(
     const pos = evaluateQuadraticBezier(poseA, cp, poseB, s);
     const facingDeg = interpolateAngleDeg(poseA.facingDeg, poseB.facingDeg, s);
     const speedMs = evaluateInstantaneousSpeedMs(poseA, cp, poseB, kfA.easing, u, durationSec);
-    const poseEval = evaluatePerformerBodyPoseAtTime(project, p.id, safeTime);
+    const dBds = evaluateQuadraticBezierDerivative(poseA, cp, poseB, s);
+    const poseEval = evaluatePerformerBodyPoseAtTime(project, p.id, safeTime, {
+      speedMs,
+      travelDx: dBds.x,
+      travelDy: dBds.y,
+      facingDeg,
+    });
 
     performers[p.id] = {
       performerId: p.id,

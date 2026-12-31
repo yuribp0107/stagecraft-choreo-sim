@@ -168,11 +168,11 @@ function drawSoloFloor(ctx: CanvasRenderingContext2D, vp: PoseViewportConfig): v
     ctx.stroke();
   }
 
-  // Forward direction arrow (Audience side, +z world)
-  const arrowTail = projectWorldToScreen(vp, { x: 0, y: 0, z: 0.72 });
-  const arrowTip = projectWorldToScreen(vp, { x: 0, y: 0, z: 1.38 });
-  const arrowLeft = projectWorldToScreen(vp, { x: 0.14, y: 0, z: 1.18 });
-  const arrowRight = projectWorldToScreen(vp, { x: -0.14, y: 0, z: 1.18 });
+  // Forward direction arrow (Audience side, +z world) kept clear of bottom hint bar
+  const arrowTail = projectWorldToScreen(vp, { x: 0, y: 0, z: 0.42 });
+  const arrowTip = projectWorldToScreen(vp, { x: 0, y: 0, z: 0.92 });
+  const arrowLeft = projectWorldToScreen(vp, { x: 0.13, y: 0, z: 0.74 });
+  const arrowRight = projectWorldToScreen(vp, { x: -0.13, y: 0, z: 0.74 });
   ctx.strokeStyle = 'rgba(34, 211, 238, 0.72)';
   ctx.lineWidth = 2;
   ctx.beginPath();
@@ -183,9 +183,9 @@ function drawSoloFloor(ctx: CanvasRenderingContext2D, vp: PoseViewportConfig): v
   ctx.lineTo(arrowRight.x, arrowRight.y);
   ctx.stroke();
 
-  drawPill(ctx, arrowTip.x, arrowTip.y + 12, 'FRENTE', {
-    bg: 'rgba(10, 13, 18, 0.84)',
-    border: 'rgba(34, 211, 238, 0.45)',
+  drawPill(ctx, arrowTip.x, arrowTip.y + 10, 'FRENTE', {
+    bg: 'rgba(10, 13, 18, 0.9)',
+    border: 'rgba(34, 211, 238, 0.5)',
     textColor: '#67E8F9',
     font: `700 8.5px ${FONT_MONO}`,
     padX: 5,
@@ -397,6 +397,7 @@ function drawDancerRig(
     showJoints: boolean;
     hoveredJointId: DraggableJointId | null;
     activeJointId: DraggableJointId | null;
+    activeStepName?: string;
   },
 ): void {
   const isSolo = vp.scope === 'solo';
@@ -510,16 +511,37 @@ function drawDancerRig(
   }
   ctx.restore();
 
-  // Name badge in Group mode (or subtle header badge in Solo mode)
+  // Name badge in Group mode or active step pill in Solo mode
   if (!isSolo) {
     const feetMidY = Math.max(projected.footL.y, projected.footR.y);
-    drawPill(ctx, projected.pelvis.x, feetMidY + 14, performer.name, {
+    const labelText =
+      opts.isSelected && opts.activeStepName
+        ? `${performer.name} · ${opts.activeStepName}`
+        : performer.name;
+    drawPill(ctx, projected.pelvis.x, feetMidY + 14, labelText, {
       bg: 'rgba(10, 13, 18, 0.88)',
-      border: opts.isSelected ? '#22D3EE' : 'rgba(51, 65, 85, 0.8)',
-      textColor: opts.isSelected ? '#F1F5F9' : '#CBD5E1',
+      border: opts.isSelected && opts.activeStepName
+        ? '#10B981'
+        : opts.isSelected
+          ? '#22D3EE'
+          : 'rgba(51, 65, 85, 0.8)',
+      textColor: opts.isSelected && opts.activeStepName
+        ? '#6EE7B7'
+        : opts.isSelected
+          ? '#F1F5F9'
+          : '#CBD5E1',
       font: `600 9.5px ${FONT_MONO}`,
       padX: 5,
       height: 15,
+    });
+  } else if (opts.activeStepName) {
+    drawPill(ctx, projected.head.x, Math.max(58, projected.head.y - headR - 20), `● ${opts.activeStepName}`, {
+      bg: 'rgba(6, 40, 30, 0.92)',
+      border: '#10B981',
+      textColor: '#6EE7B7',
+      font: `600 10px ${FONT_MONO}`,
+      padX: 7,
+      height: 18,
     });
   }
 
@@ -574,6 +596,7 @@ export interface ProjectedPerformerBundle {
   pose: BodyPose;
   placement: DancerPlacement;
   projected: ProjectedSkeleton2D;
+  activeStepName?: string;
 }
 
 export function buildProjectedPerformers(
@@ -606,6 +629,7 @@ export function buildProjectedPerformers(
         pose: state.bodyPose,
         placement,
         projected,
+        ...(state.activeStepName ? { activeStepName: state.activeStepName } : {}),
       };
     })
     .filter((item): item is ProjectedPerformerBundle => item !== null)
@@ -683,6 +707,7 @@ export function renderPoseStage(
       showJoints,
       hoveredJointId,
       activeJointId,
+      activeStepName: item.activeStepName,
     });
   }
 

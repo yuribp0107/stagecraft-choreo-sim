@@ -65,4 +65,44 @@ describe('poseEvaluator', () => {
     expect(remapTimePiecewise(6, oldTimes, newTimes)).toBe(8.5);
     expect(remapTimePiecewise(10, oldTimes, newTimes)).toBe(13.5);
   });
+
+  it('evaluates active stepClips deterministically with BPM periodicity and edge crossfades', () => {
+    const project = createDemoChoreography();
+    // 120 BPM => 1 beat = 0.5s; p1 basic-groove runs 8.5s -> 11.5s with beatsPerCycle = 2 (1.0s per cycle)
+    const a = evaluatePerformerBodyPoseAtTime(project, 'p1', 9.2);
+    const b = evaluatePerformerBodyPoseAtTime(project, 'p1', 10.2);
+    expect(a.activeStepName).toBe('Groove Básico');
+    expect(b.activeStepName).toBe('Groove Básico');
+    expect(a.bodyPose.pelvisOffset.y).toBeCloseTo(b.bodyPose.pelvisOffset.y, 2);
+
+    // At clip boundary start, activeStepName is set and crossfade stays finite/valid
+    const edge = evaluatePerformerBodyPoseAtTime(project, 'p1', 8.5);
+    expect(edge.activeStepName).toBe('Groove Básico');
+    expect(Number.isFinite(edge.bodyPose.pelvisOffset.y)).toBe(true);
+  });
+
+  it('applies directional auto-walk only away from explicit pose nodes when no clip is active', () => {
+    const project = createDemoChoreography();
+    delete project.stepClips;
+    delete project.poseTracks;
+
+    const atNode = evaluatePerformerBodyPoseAtTime(project, 'p1', 0, {
+      speedMs: 2.0,
+      travelDx: 1,
+      travelDy: 0,
+      facingDeg: 0,
+    });
+    const baseAtNode = evaluatePerformerBodyPoseAtTime(project, 'p1', 0);
+    expect(atNode.bodyPose).toEqual(baseAtNode.bodyPose);
+
+    const midSeg = evaluatePerformerBodyPoseAtTime(project, 'p1', 2.0, {
+      speedMs: 2.0,
+      travelDx: 1,
+      travelDy: 0,
+      facingDeg: 0,
+    });
+    const baseMidSeg = evaluatePerformerBodyPoseAtTime(project, 'p1', 2.0);
+    expect(midSeg.activeStepName).toBeUndefined();
+    expect(midSeg.bodyPose.pelvisOffset.x).not.toBeCloseTo(baseMidSeg.bodyPose.pelvisOffset.x, 2);
+  });
 });

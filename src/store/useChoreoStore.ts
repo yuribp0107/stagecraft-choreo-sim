@@ -172,6 +172,18 @@ export interface ChoreoStoreState {
   pasteBodyPose: (performerId: string, timeSec: number) => void;
   resetPerformerPoseToNeutral: (performerId: string, timeSec: number) => void;
 
+  // Cyclic dance step clip actions
+  addDanceStepClip: (
+    performerIds: string[],
+    clipInput: Omit<DanceStepClip, 'id'>,
+  ) => void;
+  updateDanceStepClip: (
+    performerId: string,
+    clipId: string,
+    patch: Partial<Omit<DanceStepClip, 'id'>>,
+  ) => void;
+  removeDanceStepClip: (performerId: string, clipId: string) => void;
+
   // Engine / Validator integrations
   applyFormationPreset: (preset: FormationPresetType, keyframeId?: string) => void;
   applyAutoResolveCollisions: () => {
@@ -864,6 +876,147 @@ export const useChoreoStore = create<ChoreoStoreState>((set, get) => ({
       neutral,
       neutral.presetName,
     );
+    set({
+      past: pushPast(state.past, state.project),
+      future: [],
+      project: nextProject,
+    });
+  },
+
+  addDanceStepClip: (performerIds, clipInput) => {
+    const uniqueIds = Array.from(new Set(performerIds));
+    if (uniqueIds.length === 0) return;
+
+    const state = get();
+    const startTimeSec = Number(Math.max(0, clipInput.startTimeSec).toFixed(3));
+    const endTimeSec = Number(Math.max(startTimeSec + 0.25, clipInput.endTimeSec).toFixed(3));
+    const beatsPerCycle = Number(Math.max(0.5, Math.min(16, clipInput.beatsPerCycle)).toFixed(2));
+    const intensity = Number(Math.max(0.25, Math.min(1.5, clipInput.intensity)).toFixed(2));
+
+    const nextStepClips: Record<string, DanceStepClip[]> = { ...(state.project.stepClips ?? {}) };
+
+    for (const pid of uniqueIds) {
+      const existing = nextStepClips[pid] ?? [];
+      const trimmed: DanceStepClip[] = [];
+
+      for (const clip of existing) {
+        // Completely outside the new clip interval
+        if (clip.endTimeSec <= startTimeSec + 0.001 || clip.startTimeSec >= endTimeSec - 0.001) {
+          trimmed.push(clip);
+          continue;
+        }
+        // Left remainder if existing starts before new clip
+        if (clip.startTimeSec < startTimeSec - 0.24) {
+          trimmed.push({
+            ...clip,
+            endTimeSec: startTimeSec,
+          });
+        }
+        // Right remainder if existing ends after new clip
+        if (clip.endTimeSec > endTimeSec + 0.24) {
+          trimmed.push({
+            ...clip,
+            id: clip.startTimeSec < startTimeSec - 0.24 ? generateId('step') : clip.id,
+            startTimeSec: endTimeSec,
+          });
+        }
+      }
+
+      const newClip: DanceStepClip = {
+        id: generateId('step'),
+        presetId: clipInput.presetId,
+        startTimeSec,
+        endTimeSec,
+        beatsPerCycle,
+        intensity,
+        ...(clipInput.mirrored ? { mirrored: true } : {}),
+      };
+      trimmed.push(newClip);
+      trimmed.sort((a, b) => a.startTimeSec - b.startTimeSec);
+      nextStepClips[pid] = trimmed;
+    }
+
+    set({
+      past: pushPast(state.past, state.project),
+      future: [],
+      project: {
+        ...state.project,
+        stepClips: nextStepClips,
+      },
+    });
+  },
+
+  updateDanceStepClip: (performerId, clipId, patch) => {
+    const state = get();
+    const list = state.project.stepClips?.[performerId];
+    if (!list || !list.some((c) => c.id === clipId)) return;
+
+    const nextList = list
+      .map((clip) => {
+        if (clip.id !== clipId) return clip;
+        const startTimeSec =
+          patch.startTimeSec !== undefined
+            ? Number(Math.max(0, patch.startTimeSec).toFixed(3))
+            : clip.startTimeSec;
+        const endTimeSec =
+          patch.endTimeSec !== undefined
+            ? Number(Math.max(startTimeSec + 0.25, patch.endTimeSec).toFixed(3))
+            : Math.max(startTimeSec + 0.25, clip.endTimeSec);
+        const beatsPerCycle =
+          patch.beatsPerCycle !== undefined
+            ? Number(Math.max(0.5, Math.min(16, patch.beatsPerCycle)).toFixed(2))
+            : clip.beatsPerCycle;
+        const intensity =
+          patch.intensity !== undefined
+            ? Number(Math.max(0.25, Math.min(1.5, patch.intensity)).toFixed(2))
+            : clip.intensity;
+        const mirrored = patch.mirrored !== undefined ? patch.mirrored : clip.mirrored;
+        return {
+          id: clip.id,
+          presetId: patch.presetId ?? clip.presetId,
+          startTimeSec,
+          endTimeSec,
+          beatsPerCycle,
+          intensity,
+          ...(mirrored ? { mirrored: true } : {}),
+        };
+      })
+      .sort((a, b) => a.startTimeSec - b.startTimeSec);
+
+    set({
+      past: pushPast(state.past, state.project),
+      future: [],
+      project: {
+        ...state.project,
+        stepClips: {
+          ...state.project.stepClips,
+          [performerId]: nextList,
+        },
+      },
+    });
+  },
+
+  removeDanceStepClip: (performerId, clipId) => {
+    const state = get();
+    const currentClips = state.project.stepClips;
+    if (!currentClips || !currentClips[performerId]) return;
+    const filtered = currentClips[performerId].filter((c) => c.id !== clipId);
+    if (filtered.length === currentClips[performerId].length) return;
+
+    const nextClips = { ...currentClips };
+    if (filtered.length > 0) {
+      nextClips[performerId] = filtered;
+    } else {
+      delete nextClips[performerId];
+    }
+
+    const nextProject: ChoreographyProject = { ...state.project };
+    if (Object.keys(nextClips).length > 0) {
+      nextProject.stepClips = nextClips;
+    } else {
+      delete nextProject.stepClips;
+    }
+
     set({
       past: pushPast(state.past, state.project),
       future: [],

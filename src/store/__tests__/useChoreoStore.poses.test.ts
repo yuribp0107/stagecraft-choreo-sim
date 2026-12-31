@@ -107,5 +107,49 @@ describe('useChoreoStore pose preservation and Pose Studio actions', () => {
 
     store.removePerformer('p1');
     expect(useChoreoStore.getState().project.poseTracks?.p1).toBeUndefined();
+    expect(useChoreoStore.getState().project.stepClips?.p1).toBeUndefined();
+  });
+
+  it('adds, trims overlaps, updates, removes, and remaps stepClips with single-step undo', () => {
+    const store = useChoreoStore.getState();
+    const pastBefore = useChoreoStore.getState().past.length;
+
+    // Apply overlapping arm-wave across 4.0 -> 8.0 for p1 & p2 in a single undoable step
+    store.addDanceStepClip(['p1', 'p2'], {
+      presetId: 'vogue-hit',
+      startTimeSec: 4.0,
+      endTimeSec: 8.0,
+      beatsPerCycle: 4,
+      intensity: 1.1,
+      mirrored: true,
+    });
+
+    expect(useChoreoStore.getState().past.length).toBe(pastBefore + 1);
+    const p1Clips = useChoreoStore.getState().project.stepClips?.p1 ?? [];
+    expect(p1Clips.some((c) => c.presetId === 'arm-wave')).toBe(false); // trimmed/replaced cleanly
+    const added = p1Clips.find((c) => c.presetId === 'vogue-hit');
+    expect(added).toBeDefined();
+    expect(added?.mirrored).toBe(true);
+
+    // Update cycle beats and intensity
+    store.updateDanceStepClip('p1', added!.id, { beatsPerCycle: 2, intensity: 0.7, mirrored: false });
+    const updated = useChoreoStore.getState().project.stepClips?.p1?.find((c) => c.id === added!.id);
+    expect(updated?.beatsPerCycle).toBe(2);
+    expect(updated?.intensity).toBe(0.7);
+    expect(updated?.mirrored).toBeUndefined();
+
+    // Remove clip
+    store.removeDanceStepClip('p1', added!.id);
+    expect(
+      useChoreoStore.getState().project.stepClips?.p1?.some((c) => c.id === added!.id),
+    ).toBe(false);
+
+    // Audio BPM sync remaps stepClips cleanly (120 -> 60 BPM doubles durations)
+    store.resetToDemo();
+    const beforeClip = useChoreoStore.getState().project.stepClips!.p1[0];
+    store.syncKeyframesToAudio('preserve-beats', 60, 0);
+    const afterClip = useChoreoStore.getState().project.stepClips!.p1[0];
+    expect(afterClip.startTimeSec).toBeCloseTo(beforeClip.startTimeSec * 2, 2);
+    expect(afterClip.endTimeSec).toBeCloseTo(beforeClip.endTimeSec * 2, 2);
   });
 });

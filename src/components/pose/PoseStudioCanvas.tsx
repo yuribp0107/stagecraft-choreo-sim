@@ -461,7 +461,7 @@ export function PoseStudioCanvas({
       />
 
       {/* Top camera & view overlay */}
-      <div className="pointer-events-none absolute inset-x-3 top-3 flex flex-wrap items-center justify-between gap-2">
+      <div className="pointer-events-none absolute inset-x-2.5 top-2.5 flex flex-wrap items-center justify-between gap-1.5">
         <div
           role="group"
           aria-label="Alcance de vista"
@@ -472,7 +472,7 @@ export function PoseStudioCanvas({
             data-testid="pose-scope-solo"
             aria-pressed={scope === 'solo'}
             onClick={() => setScope('solo')}
-            className={`flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+            className={`flex cursor-pointer items-center gap-1 rounded px-1.5 py-1 text-[11px] font-medium transition-colors ${
               scope === 'solo'
                 ? 'bg-[#22D3EE]/20 text-[#67E8F9]'
                 : 'text-[#94A3B8] hover:text-[#CBD5E1]'
@@ -486,18 +486,18 @@ export function PoseStudioCanvas({
             data-testid="pose-scope-group"
             aria-pressed={scope === 'group'}
             onClick={() => setScope('group')}
-            className={`flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+            className={`flex cursor-pointer items-center gap-1 rounded px-1.5 py-1 text-[11px] font-medium transition-colors ${
               scope === 'group'
                 ? 'bg-[#22D3EE]/20 text-[#67E8F9]'
                 : 'text-[#94A3B8] hover:text-[#CBD5E1]'
             }`}
           >
             <Users className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Grupo (Escena)</span>
+            <span>Grupo</span>
           </button>
         </div>
 
-        <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 rounded-md border border-[#243042] bg-[#11161F]/92 px-2 py-1 backdrop-blur-sm">
+        <div className="pointer-events-auto flex items-center gap-1 rounded-md border border-[#243042] bg-[#11161F]/92 px-1.5 py-1 backdrop-blur-sm">
           <div role="group" aria-label="Ángulo de cámara" className="flex items-center gap-0.5">
             {CAMERA_BUTTONS.map((btn) => {
               const active = Math.abs(cameraYawDeg - btn.yaw) < 2;
@@ -508,7 +508,7 @@ export function PoseStudioCanvas({
                   data-testid={`camera-preset-${btn.preset}`}
                   aria-pressed={active}
                   onClick={() => setCameraYawDeg(btn.yaw)}
-                  className={`cursor-pointer rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors ${
+                  className={`cursor-pointer rounded px-1.5 py-0.5 text-[10.5px] font-medium transition-colors ${
                     active
                       ? 'bg-[#22D3EE]/20 text-[#67E8F9]'
                       : 'text-[#94A3B8] hover:text-[#F1F5F9]'
@@ -522,7 +522,7 @@ export function PoseStudioCanvas({
 
           <span aria-hidden="true" className="h-3.5 w-px bg-[#243042]" />
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1">
             <input
               type="range"
               aria-label="Rotación libre de cámara"
@@ -531,9 +531,9 @@ export function PoseStudioCanvas({
               step={1}
               value={cameraYawDeg}
               onChange={(e) => setCameraYawDeg(Number(e.target.value))}
-              className="studio-slider !h-4 !w-20"
+              className="studio-slider !h-4 !w-14"
             />
-            <span className="font-mono-tabular w-9 text-right text-[10px] text-[#CBD5E1]">
+            <span className="font-mono-tabular w-8 text-right text-[10px] text-[#CBD5E1]">
               {Math.round(cameraYawDeg)}°
             </span>
             <button
@@ -554,21 +554,21 @@ export function PoseStudioCanvas({
             data-testid="pose-toggle-joints"
             aria-pressed={showJoints}
             onClick={toggleShowJoints}
-            className={`flex cursor-pointer items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors backdrop-blur-sm ${
+            className={`flex cursor-pointer items-center gap-1 rounded-md border px-1.5 py-1 text-[10.5px] font-medium transition-colors backdrop-blur-sm ${
               showJoints
                 ? 'border-[#22D3EE]/50 bg-[#11161F]/92 text-[#67E8F9]'
                 : 'border-[#243042] bg-[#11161F]/80 text-[#94A3B8] hover:text-[#CBD5E1]'
             }`}
           >
             <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Articulaciones</span>
+            <span>Puntos IK</span>
           </button>
           <button
             type="button"
             data-testid="pose-toggle-onion"
             aria-pressed={showOnionSkin}
             onClick={toggleShowOnionSkin}
-            className={`flex cursor-pointer items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors backdrop-blur-sm ${
+            className={`flex cursor-pointer items-center gap-1 rounded-md border px-1.5 py-1 text-[10.5px] font-medium transition-colors backdrop-blur-sm ${
               showOnionSkin
                 ? 'border-[#F59E0B]/50 bg-[#11161F]/92 text-[#FDE68A]'
                 : 'border-[#243042] bg-[#11161F]/80 text-[#94A3B8] hover:text-[#CBD5E1]'

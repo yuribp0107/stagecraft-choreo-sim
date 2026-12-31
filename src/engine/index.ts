@@ -76,6 +76,20 @@ export {
   evaluatePerformerBodyPoseAtTime,
   getAdjacentPoseOnionTimes,
   remapTimePiecewise,
+  type PerformerMotionContext,
   type PoseTimelineNode,
 } from './poseEvaluator.ts';
+
+export {
+  STATIC_POSE_PRESETS,
+  DANCE_STEP_PRESETS,
+  getStaticPosePreset,
+  getDanceStepPresetMeta,
+  evaluateDanceStepPreset,
+  blendStepOverBasePose,
+  evaluateDirectionalAutoWalk,
+  type StaticPosePresetMeta,
+  type DanceStepPresetMeta,
+} from './stepPresets.ts';
+
 
