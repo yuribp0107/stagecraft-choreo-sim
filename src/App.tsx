@@ -10,7 +10,7 @@ import { InspectorDiagnosticsPanel } from './components/InspectorDiagnosticsPane
 import { JsonProjectDialog } from './components/JsonProjectDialog.tsx';
 import { AudioTimingDialog } from './components/AudioTimingDialog.tsx';
 import { VideoExportDialog } from './components/VideoExportDialog.tsx';
-import { VfxBreakdownWorkspace } from './components/vfx/VfxBreakdownWorkspace.tsx';
+import { PoseStudioWorkspace } from './components/pose/PoseStudioWorkspace.tsx';
 
 export default function App() {
   const project = useChoreoStore((s) => s.project);
@@ -42,7 +42,7 @@ export default function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (anyDialogOpen || activeArm !== 'stage') return;
+      if (anyDialogOpen) return;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName;
       if (
@@ -69,6 +69,8 @@ export default function App() {
         return;
       }
 
+      if (activeArm !== 'stage') return;
+
       if (e.key.toLowerCase() === 'm' && !e.metaKey && !e.ctrlKey && !e.altKey) {
         useChoreoStore.getState().toggleViewMode();
         return;
@@ -93,42 +95,40 @@ export default function App() {
         collisionCount={diagnostics.collisions.length}
       />
 
-      {activeArm === 'vfx-breakdown' ? (
-        <VfxBreakdownWorkspace />
+      {activeArm === 'pose-studio' ? (
+        <PoseStudioWorkspace snapshot={snapshot} />
       ) : (
-        <>
-          <main className="flex min-h-0 flex-1 overflow-hidden">
-            <PerformerSidebar />
+        <main className="flex min-h-0 flex-1 overflow-hidden">
+          <PerformerSidebar />
 
-            <section
-              aria-label="Interactive stage viewport"
-              className="relative flex min-w-0 flex-1 flex-col bg-[#0A0D12]"
-            >
-              <StageCanvas
-                project={project}
-                snapshot={snapshot}
-                trajectories={trajectories}
-                diagnostics={diagnostics}
-                selectedPerformerId={selectedPerformerId}
-                selectedKeyframeId={selectedKeyframeId}
-                viewMode={viewMode}
-                showGrid={showGrid}
-                showOnionSkin={showOnionSkin}
-                showSafetyRings={showSafetyRings}
-                showBezierHandles={showBezierHandles}
-              />
-            </section>
+          <section
+            aria-label="Interactive stage viewport"
+            className="relative flex min-w-0 flex-1 flex-col bg-[#0A0D12]"
+          >
+            <StageCanvas
+              project={project}
+              snapshot={snapshot}
+              trajectories={trajectories}
+              diagnostics={diagnostics}
+              selectedPerformerId={selectedPerformerId}
+              selectedKeyframeId={selectedKeyframeId}
+              viewMode={viewMode}
+              showGrid={showGrid}
+              showOnionSkin={showOnionSkin}
+              showSafetyRings={showSafetyRings}
+              showBezierHandles={showBezierHandles}
+            />
+          </section>
 
-            <InspectorDiagnosticsPanel snapshot={snapshot} diagnostics={diagnostics} />
-          </main>
-
-          <TimelineDock
-            diagnostics={diagnostics}
-            snapshot={snapshot}
-            onOpenAudioDialog={() => setAudioDialogOpen(true)}
-          />
-        </>
+          <InspectorDiagnosticsPanel snapshot={snapshot} diagnostics={diagnostics} />
+        </main>
       )}
+
+      <TimelineDock
+        diagnostics={diagnostics}
+        snapshot={snapshot}
+        onOpenAudioDialog={() => setAudioDialogOpen(true)}
+      />
 
       <JsonProjectDialog open={jsonDialogOpen} onClose={() => setJsonDialogOpen(false)} />
       <AudioTimingDialog open={audioDialogOpen} onClose={() => setAudioDialogOpen(false)} />

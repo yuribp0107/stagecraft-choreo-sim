@@ -3,18 +3,32 @@ import { createDemoChoreography } from '../data/demoChoreography.ts';
 import { generateFormationPreset } from '../engine/formations.ts';
 import { calculateKeyframeTimesFromAudio } from '../engine/audioTimingSync.ts';
 import { getProjectDurationSec } from '../engine/motionEngine.ts';
+import {
+  evaluatePerformerBodyPoseAtTime,
+  remapTimePiecewise,
+} from '../engine/poseEvaluator.ts';
+import {
+  clampBodyPose,
+  cloneBodyPose,
+  createNeutralBodyPose,
+  mirrorBodyPose,
+} from '../engine/skeletonKinematics.ts';
 import { autoResolveCollisions } from '../validator/autoAvoidance.ts';
 import { validateChoreographyProject } from '../validator/schemaValidator.ts';
 import type {
   AudioConfig,
   BezierControlPoint,
+  BodyPose,
+  BodyPoseKeyframe,
   ChoreographyProject,
+  DanceStepClip,
   EasingType,
   FormationPresetType,
   Keyframe,
   Performer,
   PerformerPose,
   PlaybackRate,
+  PoseStudioViewScope,
   SchemaValidationResult,
   StageConfig,
   StageViewMode,
@@ -22,6 +36,7 @@ import type {
 } from '../types/choreography.ts';
 
 const MAX_HISTORY = 50;
+const KEYFRAME_POSE_SNAP_SEC = 0.08;
 
 export const PERFORMER_PALETTE = [
   '#22D3EE',
@@ -77,6 +92,14 @@ export interface ChoreoStoreState {
   metronomeEnabled: boolean;
   historyTransactionActive: boolean;
 
+  // Pose Studio view & clipboard state
+  poseStudioScope: PoseStudioViewScope;
+  poseStudioCameraYawDeg: number;
+  poseStudioShowJoints: boolean;
+  poseStudioShowOnionSkin: boolean;
+  poseSnapToHalfBeat: boolean;
+  copiedBodyPose: BodyPose | null;
+
   // History actions
   beginHistoryBatch: () => void;
   endHistoryBatch: () => void;
@@ -92,6 +115,13 @@ export interface ChoreoStoreState {
   toggleViewMode: () => void;
   setViewMode: (mode: StageViewMode) => void;
   toggleOverlay: (key: OverlayKey) => void;
+
+  // Pose Studio view actions
+  setPoseStudioScope: (scope: PoseStudioViewScope) => void;
+  setPoseStudioCameraYawDeg: (yawDeg: number) => void;
+  togglePoseStudioJoints: () => void;
+  togglePoseStudioOnionSkin: () => void;
+  togglePoseSnapToHalfBeat: () => void;
 
   // Project config actions
   updateProjectName: (name: string) => void;
@@ -127,6 +157,21 @@ export interface ChoreoStoreState {
   ) => void;
   clearAllControlPoints: (keyframeId?: string) => void;
 
+  // Articulated Body Pose actions
+  upsertBodyPoseAtTime: (
+    performerId: string,
+    timeSec: number,
+    pose: BodyPose,
+    recordHistory?: boolean,
+    name?: string,
+  ) => void;
+  deleteBodyPoseKeyframe: (performerId: string, poseKeyframeId: string) => void;
+  applyBodyPoseToAllPerformers: (timeSec: number, pose: BodyPose, name?: string) => void;
+  mirrorPerformerPose: (performerId: string, timeSec: number) => void;
+  copyBodyPose: (pose: BodyPose) => void;
+  pasteBodyPose: (performerId: string, timeSec: number) => void;
+  resetPerformerPoseToNeutral: (performerId: string, timeSec: number) => void;
+
   // Engine / Validator integrations
   applyFormationPreset: (preset: FormationPresetType, keyframeId?: string) => void;
   applyAutoResolveCollisions: () => {
@@ -146,6 +191,91 @@ export interface ChoreoStoreState {
 
 const initialDemo = createDemoChoreography();
 
+function normalizeYawDeg180(yawDeg: number): number {
+  if (!Number.isFinite(yawDeg)) return 0;
+  let deg = ((yawDeg + 180) % 360 + 360) % 360 - 180;
+  if (deg === -180 && yawDeg > 0) deg = 180;
+  return Number(deg.toFixed(1));
+}
+
+function applyPosePatchToProject(
+  project: ChoreographyProject,
+  performerId: string,
+  timeSec: number,
+  pose: BodyPose,
+  name?: string,
+): ChoreographyProject {
+  const safeTime = Number(Math.max(0, timeSec).toFixed(3));
+  const clamped = clampBodyPose(pose);
+
+  // Snap onto a Stage 2D keyframe if within +/- KEYFRAME_POSE_SNAP_SEC
+  let closestKfIdx = -1;
+  let closestKfDist = Infinity;
+  for (let i = 0; i < project.keyframes.length; i++) {
+    const dist = Math.abs(project.keyframes[i].timeSec - safeTime);
+    if (dist <= KEYFRAME_POSE_SNAP_SEC && dist < closestKfDist) {
+      closestKfDist = dist;
+      closestKfIdx = i;
+    }
+  }
+
+  if (closestKfIdx >= 0) {
+    const nextKeyframes = project.keyframes.map((kf, idx) => {
+      if (idx !== closestKfIdx) return kf;
+      const existing = kf.poses[performerId] ?? {
+        x: 0,
+        y: project.stage.depthMeters / 2,
+        facingDeg: 0,
+      };
+      return {
+        ...kf,
+        poses: {
+          ...kf.poses,
+          [performerId]: {
+            ...existing,
+            bodyPose: clamped,
+          },
+        },
+      };
+    });
+    return { ...project, keyframes: nextKeyframes };
+  }
+
+  // Otherwise update/insert an intermediate BodyPoseKeyframe in poseTracks[performerId]
+  const currentTracks = project.poseTracks ?? {};
+  const list = [...(currentTracks[performerId] ?? [])];
+  const existingIdx = list.findIndex(
+    (item) => Math.abs(item.timeSec - safeTime) <= KEYFRAME_POSE_SNAP_SEC,
+  );
+
+  if (existingIdx >= 0) {
+    const prev = list[existingIdx];
+    list[existingIdx] = {
+      ...prev,
+      ...(name ? { name } : {}),
+      pose: clamped,
+    };
+  } else {
+    const entry: BodyPoseKeyframe = {
+      id: generateId('pose'),
+      timeSec: safeTime,
+      easing: 'easeInOutQuad',
+      ...(name ? { name } : clamped.presetName ? { name: clamped.presetName } : {}),
+      pose: clamped,
+    };
+    list.push(entry);
+  }
+
+  list.sort((a, b) => a.timeSec - b.timeSec);
+  return {
+    ...project,
+    poseTracks: {
+      ...currentTracks,
+      [performerId]: list,
+    },
+  };
+}
+
 export const useChoreoStore = create<ChoreoStoreState>((set, get) => ({
   project: initialDemo,
   past: [],
@@ -162,6 +292,12 @@ export const useChoreoStore = create<ChoreoStoreState>((set, get) => ({
   showBezierHandles: true,
   metronomeEnabled: false,
   historyTransactionActive: false,
+  poseStudioScope: 'solo',
+  poseStudioCameraYawDeg: 0,
+  poseStudioShowJoints: true,
+  poseStudioShowOnionSkin: true,
+  poseSnapToHalfBeat: true,
+  copiedBodyPose: null,
 
   beginHistoryBatch: () => {
     const state = get();
@@ -246,6 +382,20 @@ export const useChoreoStore = create<ChoreoStoreState>((set, get) => ({
   setViewMode: (mode) => set({ viewMode: mode }),
 
   toggleOverlay: (key) => set((state) => ({ [key]: !state[key] })),
+
+  setPoseStudioScope: (scope) => set({ poseStudioScope: scope }),
+
+  setPoseStudioCameraYawDeg: (yawDeg) =>
+    set({ poseStudioCameraYawDeg: normalizeYawDeg180(yawDeg) }),
+
+  togglePoseStudioJoints: () =>
+    set((state) => ({ poseStudioShowJoints: !state.poseStudioShowJoints })),
+
+  togglePoseStudioOnionSkin: () =>
+    set((state) => ({ poseStudioShowOnionSkin: !state.poseStudioShowOnionSkin })),
+
+  togglePoseSnapToHalfBeat: () =>
+    set((state) => ({ poseSnapToHalfBeat: !state.poseSnapToHalfBeat })),
 
   updateProjectName: (name) => {
     const state = get();
@@ -336,16 +486,37 @@ export const useChoreoStore = create<ChoreoStoreState>((set, get) => ({
       delete nextPoses[id];
       return { ...kf, poses: nextPoses };
     });
+
+    let nextPoseTracks: Record<string, BodyPoseKeyframe[]> | undefined;
+    if (state.project.poseTracks) {
+      const copy = { ...state.project.poseTracks };
+      delete copy[id];
+      nextPoseTracks = Object.keys(copy).length > 0 ? copy : undefined;
+    }
+
+    let nextStepClips: Record<string, DanceStepClip[]> | undefined;
+    if (state.project.stepClips) {
+      const copy = { ...state.project.stepClips };
+      delete copy[id];
+      nextStepClips = Object.keys(copy).length > 0 ? copy : undefined;
+    }
+
+    const nextProject: ChoreographyProject = {
+      ...state.project,
+      performers: nextPerformers,
+      keyframes: nextKeyframes,
+    };
+    if (nextPoseTracks) nextProject.poseTracks = nextPoseTracks;
+    else delete nextProject.poseTracks;
+    if (nextStepClips) nextProject.stepClips = nextStepClips;
+    else delete nextProject.stepClips;
+
     set({
       past: pushPast(state.past, state.project),
       future: [],
       selectedPerformerId:
         state.selectedPerformerId === id ? (nextPerformers[0]?.id ?? null) : state.selectedPerformerId,
-      project: {
-        ...state.project,
-        performers: nextPerformers,
-        keyframes: nextKeyframes,
-      },
+      project: nextProject,
     });
   },
 
@@ -362,7 +533,12 @@ export const useChoreoStore = create<ChoreoStoreState>((set, get) => ({
     for (const p of state.project.performers) {
       const existing = sourceKf?.poses[p.id];
       clonedPoses[p.id] = existing
-        ? { x: existing.x, y: existing.y, facingDeg: existing.facingDeg }
+        ? {
+            x: existing.x,
+            y: existing.y,
+            facingDeg: existing.facingDeg,
+            ...(existing.bodyPose ? { bodyPose: cloneBodyPose(existing.bodyPose) } : {}),
+          }
         : { x: 0, y: state.project.stage.depthMeters / 2, facingDeg: 0 };
     }
     const id = generateId('kf');
@@ -406,7 +582,12 @@ export const useChoreoStore = create<ChoreoStoreState>((set, get) => ({
     const newId = generateId('kf');
     const clonedPoses: Record<string, PerformerPose> = {};
     for (const [pid, pose] of Object.entries(source.poses)) {
-      clonedPoses[pid] = { x: pose.x, y: pose.y, facingDeg: pose.facingDeg };
+      clonedPoses[pid] = {
+        x: pose.x,
+        y: pose.y,
+        facingDeg: pose.facingDeg,
+        ...(pose.bodyPose ? { bodyPose: cloneBodyPose(pose.bodyPose) } : {}),
+      };
     }
     const copy: Keyframe = {
       id: newId,
@@ -567,7 +748,12 @@ export const useChoreoStore = create<ChoreoStoreState>((set, get) => ({
       if (keyframeId && kf.id !== keyframeId) return kf;
       const nextPoses: Record<string, PerformerPose> = {};
       for (const [pid, pose] of Object.entries(kf.poses)) {
-        nextPoses[pid] = { x: pose.x, y: pose.y, facingDeg: pose.facingDeg };
+        nextPoses[pid] = {
+          x: pose.x,
+          y: pose.y,
+          facingDeg: pose.facingDeg,
+          ...(pose.bodyPose ? { bodyPose: cloneBodyPose(pose.bodyPose) } : {}),
+        };
       }
       return { ...kf, poses: nextPoses };
     });
@@ -575,6 +761,113 @@ export const useChoreoStore = create<ChoreoStoreState>((set, get) => ({
       past: pushPast(state.past, state.project),
       future: [],
       project: { ...state.project, keyframes: nextKeyframes },
+    });
+  },
+
+  upsertBodyPoseAtTime: (performerId, timeSec, pose, recordHistory = true, name) => {
+    const state = get();
+    const shouldPush = recordHistory && !state.historyTransactionActive;
+    const nextProject = applyPosePatchToProject(state.project, performerId, timeSec, pose, name);
+    set({
+      ...(shouldPush ? { past: pushPast(state.past, state.project), future: [] } : {}),
+      project: nextProject,
+    });
+  },
+
+  deleteBodyPoseKeyframe: (performerId, poseKeyframeId) => {
+    const state = get();
+    const currentTracks = state.project.poseTracks;
+    if (!currentTracks || !currentTracks[performerId]) return;
+    const filtered = currentTracks[performerId].filter((entry) => entry.id !== poseKeyframeId);
+    if (filtered.length === currentTracks[performerId].length) return;
+
+    const nextTracks = { ...currentTracks };
+    if (filtered.length > 0) {
+      nextTracks[performerId] = filtered;
+    } else {
+      delete nextTracks[performerId];
+    }
+
+    const nextProject: ChoreographyProject = { ...state.project };
+    if (Object.keys(nextTracks).length > 0) {
+      nextProject.poseTracks = nextTracks;
+    } else {
+      delete nextProject.poseTracks;
+    }
+
+    set({
+      past: pushPast(state.past, state.project),
+      future: [],
+      project: nextProject,
+    });
+  },
+
+  applyBodyPoseToAllPerformers: (timeSec, pose, name) => {
+    const state = get();
+    let nextProject = state.project;
+    for (const p of state.project.performers) {
+      nextProject = applyPosePatchToProject(nextProject, p.id, timeSec, pose, name);
+    }
+    set({
+      past: pushPast(state.past, state.project),
+      future: [],
+      project: nextProject,
+    });
+  },
+
+  mirrorPerformerPose: (performerId, timeSec) => {
+    const state = get();
+    const current = evaluatePerformerBodyPoseAtTime(state.project, performerId, timeSec).bodyPose;
+    const mirrored = mirrorBodyPose(current);
+    const nextProject = applyPosePatchToProject(
+      state.project,
+      performerId,
+      timeSec,
+      mirrored,
+      mirrored.presetName,
+    );
+    set({
+      past: pushPast(state.past, state.project),
+      future: [],
+      project: nextProject,
+    });
+  },
+
+  copyBodyPose: (pose) => {
+    set({ copiedBodyPose: cloneBodyPose(pose) });
+  },
+
+  pasteBodyPose: (performerId, timeSec) => {
+    const state = get();
+    if (!state.copiedBodyPose) return;
+    const nextProject = applyPosePatchToProject(
+      state.project,
+      performerId,
+      timeSec,
+      state.copiedBodyPose,
+      state.copiedBodyPose.presetName,
+    );
+    set({
+      past: pushPast(state.past, state.project),
+      future: [],
+      project: nextProject,
+    });
+  },
+
+  resetPerformerPoseToNeutral: (performerId, timeSec) => {
+    const state = get();
+    const neutral = createNeutralBodyPose();
+    const nextProject = applyPosePatchToProject(
+      state.project,
+      performerId,
+      timeSec,
+      neutral,
+      neutral.presetName,
+    );
+    set({
+      past: pushPast(state.past, state.project),
+      future: [],
+      project: nextProject,
     });
   },
 
@@ -591,10 +884,12 @@ export const useChoreoStore = create<ChoreoStoreState>((set, get) => ({
       const nextPoses: Record<string, PerformerPose> = {};
       for (const p of state.project.performers) {
         const pose = generated[p.id];
+        const existingBodyPose = kf.poses[p.id]?.bodyPose;
         nextPoses[p.id] = {
           x: pose.x,
           y: pose.y,
           facingDeg: pose.facingDeg,
+          ...(existingBodyPose ? { bodyPose: cloneBodyPose(existingBodyPose) } : {}),
         };
       }
       return { ...kf, poses: nextPoses };
@@ -633,6 +928,7 @@ export const useChoreoStore = create<ChoreoStoreState>((set, get) => ({
     const safeOffset = Number(Math.max(-30, Math.min(30, offsetSec)).toFixed(2));
     const durationSec = audioMeta?.durationSec ?? state.project.audio.durationSec;
 
+    const oldTimes = state.project.keyframes.map((k) => k.timeSec);
     const nextKeyframes = calculateKeyframeTimesFromAudio(
       state.project.keyframes,
       state.project.audio,
@@ -643,6 +939,40 @@ export const useChoreoStore = create<ChoreoStoreState>((set, get) => ({
         mode,
       },
     );
+    const newTimes = nextKeyframes.map((k) => k.timeSec);
+
+    let nextPoseTracks: Record<string, BodyPoseKeyframe[]> | undefined;
+    if (state.project.poseTracks) {
+      nextPoseTracks = {};
+      for (const [pid, list] of Object.entries(state.project.poseTracks)) {
+        const remapped = list
+          .map((item) => ({
+            ...item,
+            timeSec: remapTimePiecewise(item.timeSec, oldTimes, newTimes),
+          }))
+          .sort((a, b) => a.timeSec - b.timeSec);
+        nextPoseTracks[pid] = remapped;
+      }
+    }
+
+    let nextStepClips: Record<string, DanceStepClip[]> | undefined;
+    if (state.project.stepClips) {
+      nextStepClips = {};
+      for (const [pid, clips] of Object.entries(state.project.stepClips)) {
+        const remapped = clips
+          .map((clip) => {
+            const start = remapTimePiecewise(clip.startTimeSec, oldTimes, newTimes);
+            const rawEnd = remapTimePiecewise(clip.endTimeSec, oldTimes, newTimes);
+            return {
+              ...clip,
+              startTimeSec: start,
+              endTimeSec: Number(Math.max(start + 0.25, rawEnd).toFixed(3)),
+            };
+          })
+          .sort((a, b) => a.startTimeSec - b.startTimeSec);
+        nextStepClips[pid] = remapped;
+      }
+    }
 
     const lastKfTime = nextKeyframes[nextKeyframes.length - 1]?.timeSec ?? 0;
     const selectedNext = nextKeyframes.find((k) => k.id === state.selectedKeyframeId);
@@ -656,6 +986,8 @@ export const useChoreoStore = create<ChoreoStoreState>((set, get) => ({
       project: {
         ...state.project,
         keyframes: nextKeyframes,
+        ...(nextPoseTracks ? { poseTracks: nextPoseTracks } : {}),
+        ...(nextStepClips ? { stepClips: nextStepClips } : {}),
         audio: {
           ...state.project.audio,
           ...audioMeta,

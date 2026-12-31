@@ -56,24 +56,26 @@ export {
 } from './videoExportPlan.ts';
 
 export {
-  DEFAULT_SAFE_ZONE_HUD_SPEC,
-  DEFAULT_VFX_MOTION_PATH,
-  VFX_PASS_DEFINITIONS,
-  clampMotionPointNorm,
-  isPointInsideFramingWindow,
-  evaluateVfxMotionPath,
-  sampleVfxMotionPath,
-  createDefaultVfxInputs,
-  generateBeatMap,
-  generatePassesManifest,
-  evaluateHudOutExpoBezier,
-  evaluateVfxFrameState,
-  smoothstep,
-  evaluateTransitionSdf,
-  estimateProxyRenderStats,
-  runDeterministicProxyQaAudit,
-} from './vfxBreakdownEngine.ts';
+  SKELETON_BONE_LENGTHS,
+  NEUTRAL_A_POSE,
+  cloneBodyPose,
+  createNeutralBodyPose,
+  clampBodyPose,
+  rotateTorsoVec,
+  unrotateTorsoVec,
+  solveTwoBoneIk,
+  solveSkeletonJoints,
+  applyJointDragToBodyPose,
+  mirrorBodyPose,
+  blendBodyPoses,
+  computeBodyPoseArmHint,
+} from './skeletonKinematics.ts';
 
-export { generateAllVfxArtifacts } from './vfxCodeGenerators.ts';
-
+export {
+  collectPerformerPoseNodes,
+  evaluatePerformerBodyPoseAtTime,
+  getAdjacentPoseOnionTimes,
+  remapTimePiecewise,
+  type PoseTimelineNode,
+} from './poseEvaluator.ts';
 

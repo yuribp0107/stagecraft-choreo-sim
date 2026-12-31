@@ -8,6 +8,7 @@ import {
   sampleSegmentTrajectory,
 } from './bezier.ts';
 import { clamp01, evaluateEasing } from './easing.ts';
+import { evaluatePerformerBodyPoseAtTime } from './poseEvaluator.ts';
 import { beatToSeconds, secondsToEightCount } from './timing.ts';
 import type {
   ChoreographyProject,
@@ -23,8 +24,8 @@ export function getProjectDurationSec(project: ChoreographyProject): number {
 
 /**
  * Pure, stateless, deterministic evaluator.
- * Given any timestamp t, returns identical performer coordinates, facing, and instantaneous speed
- * regardless of scrubbing direction or frame rate.
+ * Given any timestamp t, returns identical performer coordinates, facing, instantaneous speed,
+ * and articulated body pose regardless of scrubbing direction or frame rate.
  */
 export function evaluateChoreographyAtTime(
   project: ChoreographyProject,
@@ -43,6 +44,7 @@ export function evaluateChoreographyAtTime(
 
   if (keyframes.length === 0) {
     for (const p of project.performers) {
+      const poseEval = evaluatePerformerBodyPoseAtTime(project, p.id, safeTime);
       performers[p.id] = {
         performerId: p.id,
         x: 0,
@@ -50,6 +52,9 @@ export function evaluateChoreographyAtTime(
         facingDeg: 0,
         speedMs: 0,
         isMoving: false,
+        bodyPose: poseEval.bodyPose,
+        armHint: poseEval.armHint,
+        ...(poseEval.activeStepName ? { activeStepName: poseEval.activeStepName } : {}),
       };
     }
     return {
@@ -74,6 +79,7 @@ export function evaluateChoreographyAtTime(
         y: project.stage.depthMeters * 0.5,
         facingDeg: 0,
       };
+      const poseEval = evaluatePerformerBodyPoseAtTime(project, p.id, safeTime);
       performers[p.id] = {
         performerId: p.id,
         x: pose.x,
@@ -81,6 +87,9 @@ export function evaluateChoreographyAtTime(
         facingDeg: normalizeAngleDeg(pose.facingDeg),
         speedMs: 0,
         isMoving: false,
+        bodyPose: poseEval.bodyPose,
+        armHint: poseEval.armHint,
+        ...(poseEval.activeStepName ? { activeStepName: poseEval.activeStepName } : {}),
       };
     }
     return {
@@ -102,6 +111,7 @@ export function evaluateChoreographyAtTime(
         y: project.stage.depthMeters * 0.5,
         facingDeg: 0,
       };
+      const poseEval = evaluatePerformerBodyPoseAtTime(project, p.id, safeTime);
       performers[p.id] = {
         performerId: p.id,
         x: pose.x,
@@ -109,6 +119,9 @@ export function evaluateChoreographyAtTime(
         facingDeg: normalizeAngleDeg(pose.facingDeg),
         speedMs: 0,
         isMoving: false,
+        bodyPose: poseEval.bodyPose,
+        armHint: poseEval.armHint,
+        ...(poseEval.activeStepName ? { activeStepName: poseEval.activeStepName } : {}),
       };
     }
     return {
@@ -149,6 +162,7 @@ export function evaluateChoreographyAtTime(
     const pos = evaluateQuadraticBezier(poseA, cp, poseB, s);
     const facingDeg = interpolateAngleDeg(poseA.facingDeg, poseB.facingDeg, s);
     const speedMs = evaluateInstantaneousSpeedMs(poseA, cp, poseB, kfA.easing, u, durationSec);
+    const poseEval = evaluatePerformerBodyPoseAtTime(project, p.id, safeTime);
 
     performers[p.id] = {
       performerId: p.id,
@@ -157,6 +171,9 @@ export function evaluateChoreographyAtTime(
       facingDeg,
       speedMs,
       isMoving: speedMs > 1e-3,
+      bodyPose: poseEval.bodyPose,
+      armHint: poseEval.armHint,
+      ...(poseEval.activeStepName ? { activeStepName: poseEval.activeStepName } : {}),
     };
   }
 

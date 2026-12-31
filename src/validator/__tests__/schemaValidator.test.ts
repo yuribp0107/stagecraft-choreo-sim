@@ -37,4 +37,59 @@ describe('schema validator', () => {
       expect(res.errors.some((e) => e.includes('easing'))).toBe(true);
     }
   });
+
+  it('remains backward compatible with legacy v1 projects lacking bodyPose, poseTracks, and stepClips', () => {
+    const demo = createDemoChoreography();
+    delete demo.poseTracks;
+    delete demo.stepClips;
+    for (const kf of demo.keyframes) {
+      for (const pose of Object.values(kf.poses)) {
+        delete pose.bodyPose;
+      }
+    }
+
+    const res = validateChoreographyProject(JSON.parse(JSON.stringify(demo)));
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.project.poseTracks).toBeUndefined();
+      expect(res.project.stepClips).toBeUndefined();
+      expect(res.project).toEqual(demo);
+    }
+  });
+
+  it('sorts unsorted poseTracks ascending and rejects invalid bodyPose or stepClips entries', () => {
+    const demo = createDemoChoreography();
+    const validPose = demo.poseTracks!.p1[0];
+    demo.poseTracks!.p1 = [
+      { ...validPose, id: 'late', timeSec: 9.0 },
+      { ...validPose, id: 'early', timeSec: 1.5 },
+    ];
+    const sortedRes = validateChoreographyProject(demo);
+    expect(sortedRes.ok).toBe(true);
+    if (sortedRes.ok) {
+      expect(sortedRes.project.poseTracks?.p1.map((n) => n.id)).toEqual(['early', 'late']);
+    }
+
+    const bad = createDemoChoreography();
+    bad.keyframes[0].poses.p1.bodyPose!.footL.y = -2;
+    (bad as { stepClips: unknown }).stepClips = {
+      p1: [
+        {
+          id: 'bad-clip',
+          presetId: 'unknown-step',
+          startTimeSec: 4,
+          endTimeSec: 2,
+          beatsPerCycle: 0,
+          intensity: 5,
+        },
+      ],
+    };
+    const badRes = validateChoreographyProject(bad);
+    expect(badRes.ok).toBe(false);
+    if (!badRes.ok) {
+      expect(badRes.errors.some((e) => e.includes('footL.y'))).toBe(true);
+      expect(badRes.errors.some((e) => e.includes('presetId'))).toBe(true);
+      expect(badRes.errors.some((e) => e.includes('endTimeSec'))).toBe(true);
+    }
+  });
 });
