@@ -73,4 +73,20 @@ describe('videoExportPlan', () => {
     );
     expect(slugifyExportFilename('!!!', 'mp4')).toBe('stagecraft-choreography.mp4');
   });
+
+  it('builds export plans cleanly when exportSource is pose-studio', () => {
+    const demo = createDemoChoreography();
+    const plan = buildVideoExportPlan(demo, {
+      ...baseOpts,
+      exportSource: 'pose-studio',
+      poseStudioScope: 'group',
+      poseStudioCameraYawDeg: 35,
+      resolution: '1080p',
+      fps: 60,
+    });
+    expect(plan.width).toBe(1920);
+    expect(plan.height).toBe(1080);
+    expect(plan.durationSec).toBe(12);
+    expect(plan.estimatedFrames).toBe(720);
+  });
 });

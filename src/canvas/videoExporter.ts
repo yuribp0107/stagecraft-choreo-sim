@@ -2,13 +2,16 @@ import {
   buildVideoExportPlan,
   computeAllSegmentTrajectories,
   evaluateChoreographyAtTime,
+  evaluatePerformerBodyPoseAtTime,
   formatSeconds,
+  getAdjacentPoseOnionTimes,
   selectVideoMimeType,
   slugifyExportFilename,
 } from '../engine/index.ts';
 import { analyzeChoreography } from '../validator/index.ts';
 import { audioEngine } from '../timeline/audioEngine.ts';
 import { computeStageViewport } from './viewport.ts';
+import { renderPoseStage } from './renderPoseStage.ts';
 import { renderStage } from './renderStage.ts';
 import type {
   ChoreographyProject,
@@ -80,7 +83,12 @@ function drawBroadcastHud(
   ctx.font = `600 13px ${fontSans}`;
   ctx.fillText(project.name.slice(0, 46), 126, 22);
 
-  const viewText = options.viewMode === 'mirror' ? 'MIRROR VIEW' : 'AUDIENCE VIEW';
+  const isPoseStudio = options.exportSource === 'pose-studio';
+  const viewText = isPoseStudio
+    ? `POSE STUDIO · ${options.poseStudioScope === 'solo' ? 'SOLO' : 'GROUP'} · ${Math.round(options.poseStudioCameraYawDeg ?? 0)}°`
+    : options.viewMode === 'mirror'
+      ? 'MIRROR VIEW'
+      : 'AUDIENCE VIEW';
   const metaText = `${viewText}  ·  ${project.audio.bpm} BPM  ·  ${activeKeyframeName}`;
   ctx.fillStyle = '#94A3B8';
   ctx.font = `600 11px ${fontMono}`;
@@ -199,6 +207,8 @@ export async function exportChoreographyVideo({
     canvasHeight: plan.height,
   };
 
+  const isPoseStudio = options.exportSource === 'pose-studio';
+
   const drawFrameAtTime = (t: number) => {
     const snapshot = evaluateChoreographyAtTime(project, t);
     const activeKf =
@@ -214,20 +224,63 @@ export async function exportChoreographyVideo({
       ctx.clip();
     }
 
-    renderStage(ctx, shiftedViewport, {
-      project,
-      snapshot,
-      trajectories,
-      diagnostics,
-      selectedPerformerId: null,
-      selectedKeyframeId: activeKf?.id ?? '',
-      hoveredPerformerId: null,
-      showGrid: options.showGrid,
-      showOnionSkin: options.showOnionSkin,
-      showSafetyRings: options.showSafetyRings,
-      showBezierHandles: options.showBezierHandles,
-      cursorMeters: null,
-    });
+    if (isPoseStudio) {
+      const scope = options.poseStudioScope ?? 'group';
+      const yaw = options.poseStudioCameraYawDeg ?? 0;
+      const selectedPid =
+        options.poseStudioPerformerId ?? project.performers[0]?.id ?? null;
+      let onionPrevPose = null;
+      let onionNextPose = null;
+      if (options.showOnionSkin && selectedPid) {
+        const adj = getAdjacentPoseOnionTimes(project, selectedPid, t);
+        if (adj.prevTimeSec !== null) {
+          onionPrevPose = evaluatePerformerBodyPoseAtTime(
+            project,
+            selectedPid,
+            adj.prevTimeSec,
+          ).bodyPose;
+        }
+        if (adj.nextTimeSec !== null) {
+          onionNextPose = evaluatePerformerBodyPoseAtTime(
+            project,
+            selectedPid,
+            adj.nextTimeSec,
+          ).bodyPose;
+        }
+      }
+
+      ctx.translate(0, hudTop);
+      renderPoseStage(ctx, plan.width, stageAreaHeight, {
+        project,
+        snapshot,
+        scope,
+        cameraYawDeg: yaw,
+        selectedPerformerId: selectedPid,
+        hoveredJointId: null,
+        activeJointId: null,
+        hoveredPerformerId: null,
+        showJoints: false,
+        showOnionSkin: options.showOnionSkin,
+        showFloorGrid: options.showGrid,
+        onionPrevPose,
+        onionNextPose,
+      });
+    } else {
+      renderStage(ctx, shiftedViewport, {
+        project,
+        snapshot,
+        trajectories,
+        diagnostics,
+        selectedPerformerId: null,
+        selectedKeyframeId: activeKf?.id ?? '',
+        hoveredPerformerId: null,
+        showGrid: options.showGrid,
+        showOnionSkin: options.showOnionSkin,
+        showSafetyRings: options.showSafetyRings,
+        showBezierHandles: options.showBezierHandles,
+        cursorMeters: null,
+      });
+    }
     ctx.restore();
 
     if (options.showHudOverlay) {
@@ -396,7 +449,10 @@ export async function exportChoreographyVideo({
     blob,
     mimeType: chosenCodec.mimeType,
     fileExtension: chosenCodec.extension,
-    fileName: slugifyExportFilename(project.name, chosenCodec.extension),
+    fileName: slugifyExportFilename(
+      isPoseStudio ? `${project.name} poses` : project.name,
+      chosenCodec.extension,
+    ),
     width: plan.width,
     height: plan.height,
     fps: plan.fps,

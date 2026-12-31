@@ -132,7 +132,11 @@ export default function App() {
 
       <JsonProjectDialog open={jsonDialogOpen} onClose={() => setJsonDialogOpen(false)} />
       <AudioTimingDialog open={audioDialogOpen} onClose={() => setAudioDialogOpen(false)} />
-      <VideoExportDialog open={videoDialogOpen} onClose={() => setVideoDialogOpen(false)} />
+      <VideoExportDialog
+        open={videoDialogOpen}
+        activeArm={activeArm}
+        onClose={() => setVideoDialogOpen(false)}
+      />
     </div>
   );
 }

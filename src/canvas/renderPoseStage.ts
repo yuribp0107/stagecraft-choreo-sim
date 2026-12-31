@@ -169,10 +169,10 @@ function drawSoloFloor(ctx: CanvasRenderingContext2D, vp: PoseViewportConfig): v
   }
 
   // Forward direction arrow (Audience side, +z world) kept clear of bottom hint bar
-  const arrowTail = projectWorldToScreen(vp, { x: 0, y: 0, z: 0.42 });
-  const arrowTip = projectWorldToScreen(vp, { x: 0, y: 0, z: 0.92 });
-  const arrowLeft = projectWorldToScreen(vp, { x: 0.13, y: 0, z: 0.74 });
-  const arrowRight = projectWorldToScreen(vp, { x: -0.13, y: 0, z: 0.74 });
+  const arrowTail = projectWorldToScreen(vp, { x: 0, y: 0, z: 0.22 });
+  const arrowTip = projectWorldToScreen(vp, { x: 0, y: 0, z: 0.54 });
+  const arrowLeft = projectWorldToScreen(vp, { x: 0.1, y: 0, z: 0.42 });
+  const arrowRight = projectWorldToScreen(vp, { x: -0.1, y: 0, z: 0.42 });
   ctx.strokeStyle = 'rgba(34, 211, 238, 0.72)';
   ctx.lineWidth = 2;
   ctx.beginPath();
@@ -183,7 +183,8 @@ function drawSoloFloor(ctx: CanvasRenderingContext2D, vp: PoseViewportConfig): v
   ctx.lineTo(arrowRight.x, arrowRight.y);
   ctx.stroke();
 
-  drawPill(ctx, arrowTip.x, arrowTip.y + 10, 'FRENTE', {
+  const pillY = Math.min(vp.canvasHeight - 38, arrowTip.y + 10);
+  drawPill(ctx, arrowTip.x, pillY, 'FRENTE', {
     bg: 'rgba(10, 13, 18, 0.9)',
     border: 'rgba(34, 211, 238, 0.5)',
     textColor: '#67E8F9',
@@ -511,30 +512,8 @@ function drawDancerRig(
   }
   ctx.restore();
 
-  // Name badge in Group mode or active step pill in Solo mode
-  if (!isSolo) {
-    const feetMidY = Math.max(projected.footL.y, projected.footR.y);
-    const labelText =
-      opts.isSelected && opts.activeStepName
-        ? `${performer.name} · ${opts.activeStepName}`
-        : performer.name;
-    drawPill(ctx, projected.pelvis.x, feetMidY + 14, labelText, {
-      bg: 'rgba(10, 13, 18, 0.88)',
-      border: opts.isSelected && opts.activeStepName
-        ? '#10B981'
-        : opts.isSelected
-          ? '#22D3EE'
-          : 'rgba(51, 65, 85, 0.8)',
-      textColor: opts.isSelected && opts.activeStepName
-        ? '#6EE7B7'
-        : opts.isSelected
-          ? '#F1F5F9'
-          : '#CBD5E1',
-      font: `600 9.5px ${FONT_MONO}`,
-      padX: 5,
-      height: 15,
-    });
-  } else if (opts.activeStepName) {
+  // Active step pill in Solo mode (Group mode pills render in a foreground pass)
+  if (isSolo && opts.activeStepName) {
     drawPill(ctx, projected.head.x, Math.max(58, projected.head.y - headR - 20), `● ${opts.activeStepName}`, {
       bg: 'rgba(6, 40, 30, 0.92)',
       border: '#10B981',
@@ -636,6 +615,34 @@ export function buildProjectedPerformers(
     .sort((a, b) => b.projected.pelvis.depth - a.projected.pelvis.depth);
 }
 
+function drawGroupPerformerPill(
+  ctx: CanvasRenderingContext2D,
+  item: ProjectedPerformerBundle,
+  isSelected: boolean,
+): void {
+  const feetMidY = Math.max(item.projected.footL.y, item.projected.footR.y);
+  const labelText =
+    isSelected && item.activeStepName
+      ? `${item.performer.name} · ${item.activeStepName}`
+      : item.performer.name;
+  drawPill(ctx, item.projected.pelvis.x, feetMidY + 14, labelText, {
+    bg: 'rgba(10, 13, 18, 0.92)',
+    border: isSelected && item.activeStepName
+      ? '#10B981'
+      : isSelected
+        ? '#22D3EE'
+        : 'rgba(51, 65, 85, 0.85)',
+    textColor: isSelected && item.activeStepName
+      ? '#6EE7B7'
+      : isSelected
+        ? '#F1F5F9'
+        : '#CBD5E1',
+    font: `600 9.5px ${FONT_MONO}`,
+    padX: 5.5,
+    height: 15,
+  });
+}
+
 /**
  * Renders the Pose Studio canvas in either Solo detail view or full Group 3D perspective stage view.
  */
@@ -709,6 +716,19 @@ export function renderPoseStage(
       activeJointId,
       activeStepName: item.activeStepName,
     });
+  }
+
+  // Foreground label pass in Group view (non-selected first, selected last on top)
+  if (scope === 'group') {
+    const activePid = selectedPerformerId ?? project.performers[0]?.id ?? null;
+    for (const item of projectedPerformers) {
+      if (item.performer.id === activePid) continue;
+      drawGroupPerformerPill(ctx, item, false);
+    }
+    const selectedBundle = projectedPerformers.find((item) => item.performer.id === activePid);
+    if (selectedBundle) {
+      drawGroupPerformerPill(ctx, selectedBundle, true);
+    }
   }
 
   return { vp, projectedPerformers };

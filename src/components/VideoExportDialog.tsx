@@ -9,6 +9,7 @@ import {
 import { useChoreoStore } from '../store/useChoreoStore.ts';
 import { audioEngine } from '../timeline/audioEngine.ts';
 import type {
+  PoseStudioViewScope,
   VideoExportFormat,
   VideoExportFps,
   VideoExportOptions,
@@ -17,9 +18,11 @@ import type {
   VideoExportResolution,
   VideoExportResult,
 } from '../types/choreography.ts';
+import type { WorkspaceArm } from './TopToolbar.tsx';
 
 interface VideoExportDialogProps {
   open: boolean;
+  activeArm?: WorkspaceArm;
   onClose: () => void;
 }
 
@@ -29,7 +32,11 @@ function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-export function VideoExportDialog({ open, onClose }: VideoExportDialogProps) {
+export function VideoExportDialog({
+  open,
+  activeArm = 'stage',
+  onClose,
+}: VideoExportDialogProps) {
   const titleId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
@@ -43,10 +50,20 @@ export function VideoExportDialog({ open, onClose }: VideoExportDialogProps) {
   const showBezierHandles = useChoreoStore((s) => s.showBezierHandles);
   const playbackRate = useChoreoStore((s) => s.playbackRate);
   const metronomeEnabled = useChoreoStore((s) => s.metronomeEnabled);
+  const poseStudioScope = useChoreoStore((s) => s.poseStudioScope);
+  const poseStudioCameraYawDeg = useChoreoStore((s) => s.poseStudioCameraYawDeg);
+  const poseStudioShowOnionSkin = useChoreoStore((s) => s.poseStudioShowOnionSkin);
+  const selectedPerformerId = useChoreoStore((s) => s.selectedPerformerId);
 
   const supported = useMemo(() => isVideoExportSupported(), []);
   const formats = useMemo(() => getSupportedVideoFormats(), []);
 
+  const [exportSource, setExportSource] = useState<'stage-2d' | 'pose-studio'>('stage-2d');
+  const [exportPoseScope, setExportPoseScope] = useState<PoseStudioViewScope>(poseStudioScope);
+  const [exportPoseYawDeg, setExportPoseYawDeg] = useState<number>(poseStudioCameraYawDeg);
+  const [exportPosePerformerId, setExportPosePerformerId] = useState<string | null>(
+    selectedPerformerId ?? project.performers[0]?.id ?? null,
+  );
   const [resolution, setResolution] = useState<VideoExportResolution>('720p');
   const [fps, setFps] = useState<VideoExportFps>(30);
   const [format, setFormat] = useState<VideoExportFormat>('auto');
@@ -84,6 +101,10 @@ export function VideoExportDialog({ open, onClose }: VideoExportDialogProps) {
       includeAudio: optAudio,
       includeMetronome: optMetronome,
       playbackRate,
+      exportSource,
+      poseStudioScope: exportPoseScope,
+      poseStudioCameraYawDeg: exportPoseYawDeg,
+      poseStudioPerformerId: exportPosePerformerId,
     }),
     [
       resolution,
@@ -100,6 +121,10 @@ export function VideoExportDialog({ open, onClose }: VideoExportDialogProps) {
       optAudio,
       optMetronome,
       playbackRate,
+      exportSource,
+      exportPoseScope,
+      exportPoseYawDeg,
+      exportPosePerformerId,
     ],
   );
 
@@ -120,9 +145,14 @@ export function VideoExportDialog({ open, onClose }: VideoExportDialogProps) {
     if (!dialog) return;
 
     if (open) {
+      const nextSource = activeArm === 'pose-studio' ? 'pose-studio' : 'stage-2d';
+      setExportSource(nextSource);
+      setExportPoseScope(poseStudioScope);
+      setExportPoseYawDeg(poseStudioCameraYawDeg);
+      setExportPosePerformerId(selectedPerformerId ?? project.performers[0]?.id ?? null);
       setExportViewMode(viewMode);
       setOptGrid(showGrid);
-      setOptOnion(showOnionSkin);
+      setOptOnion(nextSource === 'pose-studio' ? poseStudioShowOnionSkin : showOnionSkin);
       setOptRings(showSafetyRings);
       setOptCurves(showBezierHandles);
       setOptMetronome(metronomeEnabled);
@@ -289,6 +319,41 @@ export function VideoExportDialog({ open, onClose }: VideoExportDialogProps) {
             </div>
           )}
 
+          {/* Export view source selector */}
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#243042] bg-[#0D131C] p-2.5">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-[#94A3B8]">
+              Vista a exportar
+            </span>
+            <button
+              type="button"
+              data-testid="export-source-stage"
+              disabled={isExporting}
+              aria-pressed={exportSource === 'stage-2d'}
+              onClick={() => setExportSource('stage-2d')}
+              className={`cursor-pointer rounded-md border px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50 ${
+                exportSource === 'stage-2d'
+                  ? 'border-[#22D3EE] bg-[#22D3EE]/15 text-[#67E8F9]'
+                  : 'border-[#243042] bg-[#18202C] text-[#94A3B8] hover:text-[#CBD5E1]'
+              }`}
+            >
+              Stage 2D
+            </button>
+            <button
+              type="button"
+              data-testid="export-source-pose"
+              disabled={isExporting}
+              aria-pressed={exportSource === 'pose-studio'}
+              onClick={() => setExportSource('pose-studio')}
+              className={`cursor-pointer rounded-md border px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50 ${
+                exportSource === 'pose-studio'
+                  ? 'border-[#22D3EE] bg-[#22D3EE]/15 text-[#67E8F9]'
+                  : 'border-[#243042] bg-[#18202C] text-[#94A3B8] hover:text-[#CBD5E1]'
+              }`}
+            >
+              Estudio de Poses
+            </button>
+          </div>
+
           {/* Primary settings grid */}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <label className="flex flex-col gap-1">
@@ -341,21 +406,85 @@ export function VideoExportDialog({ open, onClose }: VideoExportDialogProps) {
               </select>
             </label>
 
-            <label className="flex flex-col gap-1">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-[#94A3B8]">
-                Perspective
-              </span>
-              <select
-                value={exportViewMode}
-                disabled={isExporting}
-                onChange={(e) => setExportViewMode(e.target.value as 'audience' | 'mirror')}
-                className="rounded-md border border-[#243042] bg-[#0D131C] px-2 py-1.5 text-xs text-[#F1F5F9] focus:border-[#22D3EE] focus:outline-none disabled:opacity-50"
-              >
-                <option value="audience">Audience View</option>
-                <option value="mirror">Mirror View</option>
-              </select>
-            </label>
+            {exportSource === 'stage-2d' ? (
+              <label className="flex flex-col gap-1">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-[#94A3B8]">
+                  Perspective
+                </span>
+                <select
+                  value={exportViewMode}
+                  disabled={isExporting}
+                  onChange={(e) => setExportViewMode(e.target.value as 'audience' | 'mirror')}
+                  className="rounded-md border border-[#243042] bg-[#0D131C] px-2 py-1.5 text-xs text-[#F1F5F9] focus:border-[#22D3EE] focus:outline-none disabled:opacity-50"
+                >
+                  <option value="audience">Audience View</option>
+                  <option value="mirror">Mirror View</option>
+                </select>
+              </label>
+            ) : (
+              <label className="flex flex-col gap-1">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-[#94A3B8]">
+                  Alcance
+                </span>
+                <select
+                  value={exportPoseScope}
+                  disabled={isExporting}
+                  onChange={(e) => setExportPoseScope(e.target.value as PoseStudioViewScope)}
+                  className="rounded-md border border-[#243042] bg-[#0D131C] px-2 py-1.5 text-xs text-[#F1F5F9] focus:border-[#22D3EE] focus:outline-none disabled:opacity-50"
+                >
+                  <option value="solo">Individual (Solo)</option>
+                  <option value="group">Grupo (Escena)</option>
+                </select>
+              </label>
+            )}
           </div>
+
+          {/* Extra Pose Studio camera & dancer controls */}
+          {exportSource === 'pose-studio' && (
+            <div className="grid grid-cols-1 gap-3 rounded-lg border border-[#243042] bg-[#0D131C] p-2.5 sm:grid-cols-2">
+              <label className="flex flex-col gap-1">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-[#94A3B8]">
+                  Cámara
+                </span>
+                <select
+                  value={String(Math.round(exportPoseYawDeg))}
+                  disabled={isExporting}
+                  onChange={(e) => setExportPoseYawDeg(Number(e.target.value))}
+                  className="rounded-md border border-[#243042] bg-[#11161F] px-2 py-1.5 text-xs text-[#F1F5F9] focus:border-[#22D3EE] focus:outline-none disabled:opacity-50"
+                >
+                  <option value="0">Frontal (0°)</option>
+                  <option value="35">3/4 (35°)</option>
+                  <option value="90">Lateral (90°)</option>
+                  <option value="180">Espalda (180°)</option>
+                  {![0, 35, 90, 180].includes(Math.round(exportPoseYawDeg)) && (
+                    <option value={String(Math.round(exportPoseYawDeg))}>
+                      Actual ({Math.round(exportPoseYawDeg)}°)
+                    </option>
+                  )}
+                </select>
+              </label>
+
+              {exportPoseScope === 'solo' && (
+                <label className="flex flex-col gap-1">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-[#94A3B8]">
+                    Bailarín
+                  </span>
+                  <select
+                    value={exportPosePerformerId ?? project.performers[0]?.id ?? ''}
+                    disabled={isExporting}
+                    onChange={(e) => setExportPosePerformerId(e.target.value)}
+                    className="rounded-md border border-[#243042] bg-[#11161F] px-2 py-1.5 text-xs text-[#F1F5F9] focus:border-[#22D3EE] focus:outline-none disabled:opacity-50"
+                  >
+                    {project.performers.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
+          )}
 
           {/* Range selector */}
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#243042] bg-[#0D131C] p-2.5">
@@ -400,14 +529,22 @@ export function VideoExportDialog({ open, onClose }: VideoExportDialogProps) {
 
           {/* Overlay & audio checkboxes */}
           <div className="grid grid-cols-2 gap-2 rounded-lg border border-[#243042] bg-[#18202C]/50 p-3 sm:grid-cols-3">
-            {[
-              { label: 'Stage Grid (1m)', checked: optGrid, set: setOptGrid },
-              { label: 'Onion Skin Trails', checked: optOnion, set: setOptOnion },
-              { label: 'Safety Rings', checked: optRings, set: setOptRings },
-              { label: 'Bézier Handles', checked: optCurves, set: setOptCurves },
-              { label: 'HUD Clock & Status', checked: optHud, set: setOptHud },
-              { label: 'Metronome Click', checked: optMetronome, set: setOptMetronome },
-            ].map((item) => (
+            {(exportSource === 'pose-studio'
+              ? [
+                  { label: 'Floor Grid', checked: optGrid, set: setOptGrid },
+                  { label: 'Onion Skin', checked: optOnion, set: setOptOnion },
+                  { label: 'HUD Clock & Status', checked: optHud, set: setOptHud },
+                  { label: 'Metronome Click', checked: optMetronome, set: setOptMetronome },
+                ]
+              : [
+                  { label: 'Stage Grid (1m)', checked: optGrid, set: setOptGrid },
+                  { label: 'Onion Skin Trails', checked: optOnion, set: setOptOnion },
+                  { label: 'Safety Rings', checked: optRings, set: setOptRings },
+                  { label: 'Bézier Handles', checked: optCurves, set: setOptCurves },
+                  { label: 'HUD Clock & Status', checked: optHud, set: setOptHud },
+                  { label: 'Metronome Click', checked: optMetronome, set: setOptMetronome },
+                ]
+            ).map((item) => (
               <label
                 key={item.label}
                 className="flex cursor-pointer items-center gap-2 text-xs text-[#CBD5E1]"

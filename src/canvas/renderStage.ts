@@ -870,6 +870,43 @@ function drawPerformers(
     ctx.lineWidth = 1;
     ctx.strokeStyle = COLORS.darkInk;
     ctx.stroke();
+
+    // Subtle top-down arm reach cues derived from evaluated body pose
+    const armScale = Math.min(20, vp.pxPerMeter * 0.46);
+    const maxReachPx = discR + 13;
+    const clampArm = (x: number, y: number) => {
+      const len = Math.hypot(x, y);
+      if (len <= maxReachPx || len < 1e-6) return { x, y, len };
+      const ratio = maxReachPx / len;
+      return { x: x * ratio, y: y * ratio, len: maxReachPx };
+    };
+    const leftTip = clampArm(state.armHint.leftZ * armScale, -state.armHint.leftX * armScale);
+    const rightTip = clampArm(state.armHint.rightZ * armScale, -state.armHint.rightX * armScale);
+    const shoulderOffset = discR * 0.52;
+    const armAlpha = 0.55 + state.armHint.elevationNorm * 0.35;
+    const highHands = state.armHint.elevationNorm > 0.62;
+
+    for (const [tip, anchorY] of [
+      [leftTip, -shoulderOffset],
+      [rightTip, shoulderOffset],
+    ] as const) {
+      if (tip.len <= discR * 0.85) continue;
+      ctx.save();
+      ctx.globalAlpha = armAlpha;
+      ctx.strokeStyle = performer.color;
+      ctx.lineWidth = 2.4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(0, anchorY);
+      ctx.lineTo(tip.x, tip.y);
+      ctx.stroke();
+
+      ctx.fillStyle = highHands ? COLORS.textPrimary : performer.color;
+      ctx.beginPath();
+      ctx.arc(tip.x, tip.y, 2.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
     ctx.restore();
 
     // Solid performer disc with crisp dark inner border
@@ -890,25 +927,37 @@ function drawPerformers(
     ctx.fillText(performer.label, pt.x, pt.y + 0.5);
     ctx.restore();
 
-    // Compact name (+ speed when moving) pill directly below performer
-    const pillText = state.isMoving
-      ? `${performer.name} · ${state.speedMs.toFixed(1)}m/s`
-      : performer.name;
+    // Compact name (+ active step / speed) pill directly below performer
+    const pillText =
+      state.activeStepName && isSelected
+        ? state.isMoving
+          ? `${performer.name} · ${state.activeStepName} · ${state.speedMs.toFixed(1)}m/s`
+          : `${performer.name} · ${state.activeStepName}`
+        : state.activeStepName && !state.isMoving
+          ? `${performer.name} · ${state.activeStepName}`
+          : state.isMoving
+            ? `${performer.name} · ${state.speedMs.toFixed(1)}m/s`
+            : performer.name;
+    const showsStep = Boolean(state.activeStepName && (isSelected || !state.isMoving));
     const pillOffset = showSafetyRings ? Math.max(discR, safetyR) + 14 : discR + 18;
     const pillBorder = isColliding
       ? 'rgba(239, 68, 68, 0.85)'
       : isSpeeding
         ? 'rgba(245, 158, 11, 0.85)'
-        : isSelected
-          ? 'rgba(34, 211, 238, 0.8)'
-          : 'rgba(36, 48, 66, 0.9)';
+        : showsStep
+          ? 'rgba(16, 185, 129, 0.78)'
+          : isSelected
+            ? 'rgba(34, 211, 238, 0.8)'
+            : 'rgba(36, 48, 66, 0.9)';
     const pillTextColor = isColliding
       ? '#FCA5A5'
       : isSpeeding
         ? '#FCD34D'
-        : isSelected
-          ? COLORS.textPrimary
-          : COLORS.textSecondary;
+        : showsStep
+          ? '#6EE7B7'
+          : isSelected
+            ? COLORS.textPrimary
+            : COLORS.textSecondary;
 
     drawBadgePill(ctx, pt.x, pt.y + pillOffset, pillText, {
       bg: COLORS.pillBg,
