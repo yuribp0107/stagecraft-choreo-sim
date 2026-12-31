@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Eye,
   Layers,
+  Move,
   Pause,
   Play,
   RotateCcw,
@@ -9,12 +10,21 @@ import {
   SkipBack,
   SkipForward,
 } from 'lucide-react';
-import { evaluateVfxFrameState } from '../../engine/vfxBreakdownEngine.ts';
-import { renderVfxBreakdownFrame } from '../../canvas/renderVfxBreakdownFrame.ts';
+import {
+  clampMotionPointNorm,
+  evaluateVfxFrameState,
+  isPointInsideFramingWindow,
+} from '../../engine/vfxBreakdownEngine.ts';
+import {
+  renderVfxBreakdownFrame,
+  type MotionHandleId,
+} from '../../canvas/renderVfxBreakdownFrame.ts';
 import type {
   BeatMapContract,
   RenderProfile,
+  VfxMotionPath,
   VfxOrchestratorInputs,
+  VfxPointNorm,
   VfxPreviewLayer,
 } from '../../types/vfxBreakdown.ts';
 
@@ -25,6 +35,8 @@ interface VfxBreakdownPreviewPanelProps {
   onChangeTimeSec: (sec: number) => void;
   previewProfile: RenderProfile;
   onChangePreviewProfile: (profile: RenderProfile) => void;
+  onChangeMotionPath: (next: VfxMotionPath) => void;
+  onResetMotionPath: () => void;
   hitl2Approved: boolean;
 }
 
@@ -44,6 +56,10 @@ const LAYER_OPTIONS: ReadonlyArray<{ id: VfxPreviewLayer; label: string }> = [
   { id: 'AUX_SUBJECT_ALPHA', label: 'AUX_SUBJECT_ALPHA (Cryptomatte)' },
 ];
 
+type DragMode =
+  | { kind: 'handle'; handle: MotionHandleId }
+  | { kind: 'sketch'; origin: VfxPointNorm };
+
 export function VfxBreakdownPreviewPanel({
   beatMap,
   inputs,
@@ -51,6 +67,8 @@ export function VfxBreakdownPreviewPanel({
   onChangeTimeSec,
   previewProfile,
   onChangePreviewProfile,
+  onChangeMotionPath,
+  onResetMotionPath,
   hitl2Approved,
 }: VfxBreakdownPreviewPanelProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -58,8 +76,22 @@ export function VfxBreakdownPreviewPanel({
   const [previewLayer, setPreviewLayer] = useState<VfxPreviewLayer>('COMPOSITE');
   const [showHud, setShowHud] = useState(true);
   const [showSocialSafeZone, setShowSocialSafeZone] = useState(false);
+  const [showMotionGizmo, setShowMotionGizmo] = useState(true);
+
+  const [dragMode, setDragMode] = useState<DragMode | null>(null);
+  const [hoveredHandle, setHoveredHandle] = useState<MotionHandleId | null>(null);
 
   const frameState = evaluateVfxFrameState(beatMap, currentTimeSec);
+  const activeHandle: MotionHandleId | null =
+    dragMode?.kind === 'handle'
+      ? dragMode.handle
+      : dragMode?.kind === 'sketch'
+        ? 'end'
+        : null;
+
+  const framingInside =
+    isPointInsideFramingWindow(inputs.motionPath.startNorm) &&
+    isPointInsideFramingWindow(inputs.motionPath.endNorm);
 
   // Playback loop synced to preview profile FPS
   useEffect(() => {
@@ -99,8 +131,172 @@ export function VfxBreakdownPreviewPanel({
       previewLayer,
       showHud,
       showSocialSafeZone,
+      showMotionGizmo,
+      activeHandle,
+      hoveredHandle,
     });
-  }, [beatMap, inputs, currentTimeSec, previewLayer, showHud, showSocialSafeZone, previewProfile]);
+  }, [
+    beatMap,
+    inputs,
+    currentTimeSec,
+    previewLayer,
+    showHud,
+    showSocialSafeZone,
+    showMotionGizmo,
+    activeHandle,
+    hoveredHandle,
+    previewProfile,
+  ]);
+
+  const pointerToNorm = (e: React.PointerEvent<HTMLCanvasElement>): VfxPointNorm | null => {
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    return clampMotionPointNorm({
+      x: (e.clientX - rect.left) / rect.width,
+      y: (e.clientY - rect.top) / rect.height,
+    });
+  };
+
+  const hitTestHandle = (
+    e: React.PointerEvent<HTMLCanvasElement>,
+  ): MotionHandleId | null => {
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const px = e.clientX - rect.left;
+    const py = e.clientY - rect.top;
+    const hitRadiusPx = 20;
+
+    const candidates: Array<{ id: MotionHandleId; pt: VfxPointNorm }> = [
+      { id: 'start', pt: inputs.motionPath.startNorm },
+      { id: 'end', pt: inputs.motionPath.endNorm },
+      { id: 'control', pt: inputs.motionPath.controlNorm },
+    ];
+
+    let best: { id: MotionHandleId; dist: number } | null = null;
+    for (const c of candidates) {
+      const cx = c.pt.x * rect.width;
+      const cy = c.pt.y * rect.height;
+      const d = Math.hypot(px - cx, py - cy);
+      if (d <= hitRadiusPx && (!best || d < best.dist)) {
+        best = { id: c.id, dist: d };
+      }
+    }
+    return best ? best.id : null;
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!showMotionGizmo) return;
+    const norm = pointerToNorm(e);
+    if (!norm) return;
+    setIsPlaying(false);
+    e.currentTarget.setPointerCapture(e.pointerId);
+
+    const hit = hitTestHandle(e);
+    if (hit) {
+      setDragMode({ kind: 'handle', handle: hit });
+      if (hit === 'start') {
+        onChangeTimeSec(0);
+      } else if (hit === 'end') {
+        onChangeTimeSec(beatMap.duration_sec);
+      } else {
+        const midSec =
+          beatMap.intro_neutral_sec + (beatMap.duration_sec - beatMap.intro_neutral_sec) * 0.5;
+        onChangeTimeSec(Number(midSec.toFixed(3)));
+      }
+      return;
+    }
+
+    // Direct mouse sketch: press sets A (Desde), drag sets B (Hasta)
+    setDragMode({ kind: 'sketch', origin: norm });
+    onChangeMotionPath({
+      ...inputs.motionPath,
+      startNorm: norm,
+      endNorm: norm,
+      controlNorm: norm,
+    });
+    onChangeTimeSec(0);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!showMotionGizmo) return;
+    if (!dragMode) {
+      setHoveredHandle(hitTestHandle(e));
+      return;
+    }
+
+    const norm = pointerToNorm(e);
+    if (!norm) return;
+
+    if (dragMode.kind === 'handle') {
+      const prev = inputs.motionPath;
+      if (dragMode.handle === 'start') {
+        // Keep control point subtly centered relative to A -> B displacement
+        const dx = norm.x - prev.startNorm.x;
+        const dy = norm.y - prev.startNorm.y;
+        onChangeMotionPath({
+          ...prev,
+          startNorm: norm,
+          controlNorm: clampMotionPointNorm({
+            x: prev.controlNorm.x + dx * 0.5,
+            y: prev.controlNorm.y + dy * 0.5,
+          }),
+        });
+      } else if (dragMode.handle === 'end') {
+        const dx = norm.x - prev.endNorm.x;
+        const dy = norm.y - prev.endNorm.y;
+        onChangeMotionPath({
+          ...prev,
+          endNorm: norm,
+          controlNorm: clampMotionPointNorm({
+            x: prev.controlNorm.x + dx * 0.5,
+            y: prev.controlNorm.y + dy * 0.5,
+          }),
+        });
+      } else {
+        onChangeMotionPath({
+          ...prev,
+          controlNorm: norm,
+        });
+      }
+    } else {
+      // Sketch mode: A is drag origin, B follows cursor, C sits at midpoint
+      const origin = dragMode.origin;
+      onChangeMotionPath({
+        ...inputs.motionPath,
+        startNorm: origin,
+        endNorm: norm,
+        controlNorm: clampMotionPointNorm({
+          x: (origin.x + norm.x) / 2,
+          y: (origin.y + norm.y) / 2,
+        }),
+      });
+      onChangeTimeSec(beatMap.duration_sec);
+    }
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!dragMode) return;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    setDragMode(null);
+  };
+
+  const handleDoubleClick = () => {
+    if (!showMotionGizmo) return;
+    const { startNorm, endNorm } = inputs.motionPath;
+    onChangeMotionPath({
+      ...inputs.motionPath,
+      controlNorm: clampMotionPointNorm({
+        x: (startNorm.x + endNorm.x) / 2,
+        y: (startNorm.y + endNorm.y) / 2,
+      }),
+    });
+  };
 
   const stepFrame = (delta: number) => {
     setIsPlaying(false);
@@ -108,6 +304,14 @@ export function VfxBreakdownPreviewPanel({
     const next = Math.max(0, Math.min(beatMap.duration_sec, currentTimeSec + delta * frameDur));
     onChangeTimeSec(Number(next.toFixed(4)));
   };
+
+  const canvasCursorClass = !showMotionGizmo
+    ? 'cursor-default'
+    : dragMode
+      ? 'cursor-grabbing'
+      : hoveredHandle
+        ? 'cursor-grab'
+        : 'cursor-crosshair';
 
   return (
     <aside
@@ -150,7 +354,7 @@ export function VfxBreakdownPreviewPanel({
       </div>
 
       {/* Pass & Overlay Toggles */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-[#243042] bg-[#0E131D] px-3 py-2">
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-[#243042] bg-[#0E131D] px-3 py-2">
         <label className="sr-only" htmlFor="vfx-layer-select">
           Capa de previsualización
         </label>
@@ -166,6 +370,22 @@ export function VfxBreakdownPreviewPanel({
             </option>
           ))}
         </select>
+
+        <button
+          type="button"
+          data-testid="toggle-motion-gizmo-btn"
+          aria-pressed={showMotionGizmo}
+          onClick={() => setShowMotionGizmo((v) => !v)}
+          title="Arrastrar con mouse Desde (A) -> Hasta (B) y Curva (C)"
+          className={`flex cursor-pointer items-center gap-1 rounded border px-2 py-1 text-[11px] font-medium ${
+            showMotionGizmo
+              ? 'border-[#22D3EE]/60 bg-[#22D3EE]/15 text-[#67E8F9]'
+              : 'border-[#243042] bg-[#18202C] text-[#94A3B8]'
+          }`}
+        >
+          <Move className="h-3 w-3" aria-hidden="true" />
+          A→B
+        </button>
 
         <button
           type="button"
@@ -193,17 +413,25 @@ export function VfxBreakdownPreviewPanel({
           }`}
         >
           <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-          Safe-Zone
+          Safe
         </button>
       </div>
 
-      {/* Centered 9:16 Stage Canvas */}
-      <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden p-3">
-        <div className="relative flex h-full max-h-[540px] aspect-[9/16] items-center justify-center overflow-hidden rounded-xl border border-[#334155] bg-[#05070B] shadow-2xl">
+      {/* Centered 9:16 Interactive Canvas */}
+      <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden p-2.5">
+        <div className="relative flex h-full max-h-[500px] aspect-[9/16] items-center justify-center overflow-hidden rounded-xl border border-[#334155] bg-[#05070B] shadow-2xl">
           <canvas
             ref={canvasRef}
-            className="h-full w-full object-contain"
-            aria-label={`Previsualización 9:16 fase ${frameState.activePhase.phase_id}`}
+            data-testid="vfx-preview-canvas"
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerLeave={() => {
+              if (!dragMode) setHoveredHandle(null);
+            }}
+            onDoubleClick={handleDoubleClick}
+            className={`h-full w-full touch-none select-none object-contain ${canvasCursorClass}`}
+            aria-label={`Previsualización interactiva 9:16 fase ${frameState.activePhase.phase_id}. Arrastra los puntos A (Desde) y B (Hasta) para definir la posición técnica del movimiento.`}
           />
           <div className="pointer-events-none absolute left-2 top-2 flex flex-col items-start gap-1">
             <div className="rounded bg-[#0A0D12]/80 px-2 py-0.5 font-mono-tabular text-[10px] text-[#CBD5E1] backdrop-blur-xs">
@@ -218,8 +446,65 @@ export function VfxBreakdownPreviewPanel({
         </div>
       </div>
 
+      {/* Interactive Technical Position Readout & Quick Controls */}
+      <div className="border-t border-[#243042] bg-[#0E131D] px-3 py-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
+          <div className="flex items-center gap-1.5 font-mono-tabular">
+            <span className="rounded border border-[#22D3EE]/40 bg-[#22D3EE]/10 px-1.5 py-0.5 text-[#67E8F9]">
+              A {Math.round(inputs.motionPath.startNorm.x * 100)}%,{Math.round(inputs.motionPath.startNorm.y * 100)}%
+            </span>
+            <span className="text-[#94A3B8]">→</span>
+            <span className="rounded border border-[#F59E0B]/40 bg-[#F59E0B]/10 px-1.5 py-0.5 text-[#FDE68A]">
+              B {Math.round(inputs.motionPath.endNorm.x * 100)}%,{Math.round(inputs.motionPath.endNorm.y * 100)}%
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <span
+              className={`rounded px-1.5 py-0.5 font-medium ${
+                framingInside
+                  ? 'bg-[#10B981]/15 text-[#6EE7B7]'
+                  : 'bg-[#F59E0B]/15 text-[#FDE68A]'
+              }`}
+            >
+              {framingInside ? 'Encuadre OK' : 'Fuera 25–75%'}
+            </span>
+            <select
+              aria-label="Curva de aceleración de trayectoria"
+              value={inputs.motionPath.easing}
+              onChange={(e) =>
+                onChangeMotionPath({
+                  ...inputs.motionPath,
+                  easing: e.target.value as VfxMotionPath['easing'],
+                })
+              }
+              className="rounded border border-[#243042] bg-[#18202C] px-1.5 py-0.5 text-[10px] text-[#CBD5E1] focus:border-[#22D3EE] focus:outline-none"
+            >
+              <option value="easeInOutCubic">Cubic</option>
+              <option value="easeInOutQuad">Quad</option>
+              <option value="linear">Linear</option>
+            </select>
+            <button
+              type="button"
+              onClick={onResetMotionPath}
+              title="Restablecer trayectoria A → B"
+              className="cursor-pointer rounded border border-[#243042] bg-[#18202C] px-1.5 py-0.5 text-[10px] text-[#CBD5E1] hover:text-[#F1F5F9]"
+            >
+              Reset
+            </button>
+          </div>
+        </div>
+        {showMotionGizmo && (
+          <p className="mt-1 text-[10px] text-[#94A3B8]">
+            Arrastra <span className="text-[#67E8F9]">A (Desde)</span>,{' '}
+            <span className="text-[#FDE68A]">B (Hasta)</span>,{' '}
+            <span className="text-[#6EE7B7]">C (Curva)</span> o traza directo sobre el lienzo.
+          </p>
+        )}
+      </div>
+
       {/* Scrubber & Deterministic Transport */}
-      <div className="border-t border-[#243042] bg-[#11161F] px-3 py-2.5">
+      <div className="border-t border-[#243042] bg-[#11161F] px-3 py-2">
         {/* Phase cut bar */}
         <div className="mb-1.5 flex h-2 w-full overflow-hidden rounded-full bg-[#0A0D12]">
           {beatMap.phases.map((p, idx) => {
@@ -322,8 +607,8 @@ export function VfxBreakdownPreviewPanel({
               f{frameState.frameIndex} / {beatMap.total_frames - 1} · {frameState.timeSec.toFixed(2)}s
             </div>
             <div className="text-[10px]">
-              {frameState.activePhase.phase_id} · Orbit {frameState.cameraOrbitDeg.toFixed(1)}° · Dolly{' '}
-              {frameState.cameraDollyMeters.toFixed(2)}m
+              {frameState.activePhase.phase_id} · Pos {Math.round(frameState.subjectNorm.x * 100)}%,
+              {Math.round(frameState.subjectNorm.y * 100)}%
             </div>
           </div>
         </div>

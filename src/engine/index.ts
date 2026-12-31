@@ -57,7 +57,12 @@ export {
 
 export {
   DEFAULT_SAFE_ZONE_HUD_SPEC,
+  DEFAULT_VFX_MOTION_PATH,
   VFX_PASS_DEFINITIONS,
+  clampMotionPointNorm,
+  isPointInsideFramingWindow,
+  evaluateVfxMotionPath,
+  sampleVfxMotionPath,
   createDefaultVfxInputs,
   generateBeatMap,
   generatePassesManifest,

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_SAFE_ZONE_HUD_SPEC,
+  DEFAULT_VFX_MOTION_PATH,
   createDefaultVfxInputs,
   estimateProxyRenderStats,
   generateAllVfxArtifacts,
@@ -1092,6 +1093,20 @@ export function VfxBreakdownWorkspace() {
         onChangeTimeSec={setCurrentTimeSec}
         previewProfile={previewProfile}
         onChangePreviewProfile={setPreviewProfile}
+        onChangeMotionPath={(nextMotionPath) =>
+          setInputs((prev) => ({ ...prev, motionPath: nextMotionPath }))
+        }
+        onResetMotionPath={() =>
+          setInputs((prev) => ({
+            ...prev,
+            motionPath: {
+              startNorm: { ...DEFAULT_VFX_MOTION_PATH.startNorm },
+              endNorm: { ...DEFAULT_VFX_MOTION_PATH.endNorm },
+              controlNorm: { ...DEFAULT_VFX_MOTION_PATH.controlNorm },
+              easing: DEFAULT_VFX_MOTION_PATH.easing,
+            },
+          }))
+        }
         hitl2Approved={hitl2Approved}
       />
     </div>

@@ -1,4 +1,5 @@
-import { clamp01 } from './easing.ts';
+import { evaluateQuadraticBezier } from './bezier.ts';
+import { clamp01, evaluateEasing } from './easing.ts';
 import { getProjectDurationSec } from './motionEngine.ts';
 import type { ChoreographyProject } from '../types/choreography.ts';
 import type {
@@ -13,8 +14,10 @@ import type {
   RenderProfile,
   SafeZoneHudSpec,
   TransitionType,
+  VfxMotionPath,
   VfxOrchestratorInputs,
   VfxPassId,
+  VfxPointNorm,
   VisiblePassSpec,
 } from '../types/vfxBreakdown.ts';
 
@@ -33,6 +36,53 @@ export const DEFAULT_SAFE_ZONE_HUD_SPEC: SafeZoneHudSpec = {
   brightPhaseScrimAlpha: 0.68,
   scrimBlurPx: 18,
 };
+
+export const DEFAULT_VFX_MOTION_PATH: VfxMotionPath = {
+  startNorm: { x: 0.34, y: 0.56 },
+  endNorm: { x: 0.66, y: 0.44 },
+  controlNorm: { x: 0.5, y: 0.46 },
+  easing: 'easeInOutCubic',
+};
+
+export function clampMotionPointNorm(pt: VfxPointNorm): VfxPointNorm {
+  return {
+    x: Number(Math.max(0.1, Math.min(0.9, pt.x)).toFixed(4)),
+    y: Number(Math.max(0.14, Math.min(0.8, pt.y)).toFixed(4)),
+  };
+}
+
+export function isPointInsideFramingWindow(pt: VfxPointNorm): boolean {
+  return pt.x >= 0.25 && pt.x <= 0.75 && pt.y >= 0.22 && pt.y <= 0.72;
+}
+
+export function evaluateVfxMotionPath(
+  motionPath: VfxMotionPath,
+  linearProgress: number,
+): VfxPointNorm {
+  const s = evaluateEasing(motionPath.easing, clamp01(linearProgress));
+  const pt = evaluateQuadraticBezier(
+    motionPath.startNorm,
+    motionPath.controlNorm,
+    motionPath.endNorm,
+    s,
+  );
+  return {
+    x: Number(pt.x.toFixed(4)),
+    y: Number(pt.y.toFixed(4)),
+  };
+}
+
+export function sampleVfxMotionPath(
+  motionPath: VfxMotionPath,
+  steps = 28,
+): VfxPointNorm[] {
+  const count = Math.max(2, Math.round(steps));
+  const pts: VfxPointNorm[] = [];
+  for (let i = 0; i <= count; i += 1) {
+    pts.push(evaluateVfxMotionPath(motionPath, i / count));
+  }
+  return pts;
+}
 
 interface PassDefinition {
   id: VfxPassId;
@@ -205,6 +255,41 @@ export function createDefaultVfxInputs(project?: ChoreographyProject): VfxOrches
   const climaxSec = Number(Math.max(durationSec * 0.78, durationSec - 3.0).toFixed(2));
   const leadName = project?.performers[0]?.name ?? 'Solista Contemporáneo';
 
+  let motionPath: VfxMotionPath = {
+    startNorm: { ...DEFAULT_VFX_MOTION_PATH.startNorm },
+    endNorm: { ...DEFAULT_VFX_MOTION_PATH.endNorm },
+    controlNorm: { ...DEFAULT_VFX_MOTION_PATH.controlNorm },
+    easing: DEFAULT_VFX_MOTION_PATH.easing,
+  };
+
+  if (project && project.performers.length > 0 && project.keyframes.length >= 2) {
+    const leadId = project.performers[0].id;
+    const firstPose = project.keyframes[0].poses[leadId];
+    const lastPose = project.keyframes[project.keyframes.length - 1].poses[leadId];
+    if (firstPose && lastPose) {
+      const halfW = Math.max(1, project.stage.widthMeters / 2);
+      const depth = Math.max(1, project.stage.depthMeters);
+      const mapX = (mx: number) => 0.5 + (mx / halfW) * 0.22;
+      const mapY = (my: number) => 0.62 - (my / depth) * 0.24;
+      const startNorm = clampMotionPointNorm({ x: mapX(firstPose.x), y: mapY(firstPose.y) });
+      const endNorm = clampMotionPointNorm({ x: mapX(lastPose.x), y: mapY(lastPose.y) });
+      // Ensure visible travel vector if start and end coincide
+      const samePoint = Math.hypot(endNorm.x - startNorm.x, endNorm.y - startNorm.y) < 0.06;
+      const resolvedEnd = samePoint
+        ? clampMotionPointNorm({ x: startNorm.x + 0.24, y: startNorm.y - 0.1 })
+        : endNorm;
+      motionPath = {
+        startNorm,
+        endNorm: resolvedEnd,
+        controlNorm: clampMotionPointNorm({
+          x: (startNorm.x + resolvedEnd.x) / 2,
+          y: Math.min(startNorm.y, resolvedEnd.y) - 0.04,
+        }),
+        easing: 'easeInOutCubic',
+      };
+    }
+  }
+
   return {
     projectTitle: project ? `${project.name} — VFX Breakdown 9:16` : 'StageCraft VFX Breakdown 9:16',
     subjectAndWardrobe: {
@@ -238,6 +323,7 @@ export function createDefaultVfxInputs(project?: ChoreographyProject): VfxOrches
       haloHex: '#FF8C24',
       bloomPx: 22,
     },
+    motionPath,
   };
 }
 
@@ -368,6 +454,12 @@ export function generateBeatMap(inputs: VfxOrchestratorInputs): BeatMapContract 
       orbitEndDeg: 38,
       dollyStartMeters: 4.8,
       dollyEndMeters: 3.6,
+    },
+    motion_path: {
+      startNorm: clampMotionPointNorm(inputs.motionPath.startNorm),
+      endNorm: clampMotionPointNorm(inputs.motionPath.endNorm),
+      controlNorm: clampMotionPointNorm(inputs.motionPath.controlNorm),
+      easing: inputs.motionPath.easing,
     },
     phases,
   };
@@ -502,6 +594,12 @@ export function evaluateVfxFrameState(
     (clampedTime - (beatMap.intro_neutral_sec - blendWindow)) / blendWindow,
   );
 
+  // Subject stays anchored at technical start point A during neutral intro,
+  // then travels smoothly A -> C -> B across the choreographic timeline
+  const choreoSpanSec = Math.max(0.1, beatMap.duration_sec - beatMap.intro_neutral_sec);
+  const motionPathProgress = clamp01((clampedTime - beatMap.intro_neutral_sec) / choreoSpanSec);
+  const subjectNorm = evaluateVfxMotionPath(beatMap.motion_path, motionPathProgress);
+
   return {
     timeSec: clampedTime,
     frameIndex,
@@ -516,6 +614,8 @@ export function evaluateVfxFrameState(
     scrimOpacity,
     isNeutralIntro,
     neutralToChoreoBlend,
+    motionPathProgress,
+    subjectNorm,
     cameraOrbitDeg,
     cameraDollyMeters,
   };

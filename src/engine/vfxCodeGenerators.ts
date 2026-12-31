@@ -133,6 +133,12 @@ def extract_beat_map(
             "orbitStartDeg": -24, "orbitEndDeg": 38,
             "dollyStartMeters": 4.8, "dollyEndMeters": 3.6,
         },
+        "motion_path": {
+            "startNorm": {"x": ${beatMap.motion_path.startNorm.x}, "y": ${beatMap.motion_path.startNorm.y}},
+            "controlNorm": {"x": ${beatMap.motion_path.controlNorm.x}, "y": ${beatMap.motion_path.controlNorm.y}},
+            "endNorm": {"x": ${beatMap.motion_path.endNorm.x}, "y": ${beatMap.motion_path.endNorm.y}},
+            "easing": "${beatMap.motion_path.easing}",
+        },
         "phases": phases,
     }
 
@@ -720,6 +726,7 @@ function buildSystemPromptMarkdown(inputs: VfxOrchestratorInputs, beatMap: BeatM
 | \`ENVIRONMENT_AND_FLOOR\` | ${inputs.environmentAndFloor.environment} — ${inputs.environmentAndFloor.floorProperty} |
 | \`AUDIO_TRACK\` | ${inputs.audioTrack.fileName} (${beatMap.bpm} BPM, clímax en ${beatMap.climax_sec}s) |
 | \`PIPELINE_MODE\` | \`${inputs.pipelineMode}\` |
+| \`MOTION_PATH (A → B)\` | Inicio \`(${Math.round(beatMap.motion_path.startNorm.x * 100)}%, ${Math.round(beatMap.motion_path.startNorm.y * 100)}%)\` → Curva \`(${Math.round(beatMap.motion_path.controlNorm.x * 100)}%, ${Math.round(beatMap.motion_path.controlNorm.y * 100)}%)\` → Destino \`(${Math.round(beatMap.motion_path.endNorm.x * 100)}%, ${Math.round(beatMap.motion_path.endNorm.y * 100)}%)\` (\`${beatMap.motion_path.easing}\`) |
 
 ## Compuertas HITL Activas
 1. **HITL 1 (Proxy Draft \`540x960\` @ 15fps):** Revisar tabla \`01_beat_map.json\` y presupuesto de render antes de emitir scripts de render y shaders.

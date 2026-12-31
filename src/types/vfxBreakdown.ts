@@ -38,6 +38,24 @@ export interface EmissiveSignature {
   bloomPx: number;
 }
 
+export interface VfxPointNorm {
+  /** Normalized horizontal screen coordinate [0..1] (0 = left, 1 = right). */
+  x: number;
+  /** Normalized vertical screen coordinate [0..1] (0 = top, 1 = bottom). */
+  y: number;
+}
+
+export interface VfxMotionPath {
+  /** Starting technical position (where neutral T/A-pose begins). */
+  startNorm: VfxPointNorm;
+  /** Target arrival position (where choreographic movement finishes). */
+  endNorm: VfxPointNorm;
+  /** Quadratic Bézier curve control point between start and end. */
+  controlNorm: VfxPointNorm;
+  /** Motion easing profile along the A -> B trajectory. */
+  easing: 'linear' | 'easeInOutQuad' | 'easeInOutCubic';
+}
+
 export interface VfxOrchestratorInputs {
   projectTitle: string;
   subjectAndWardrobe: {
@@ -65,6 +83,7 @@ export interface VfxOrchestratorInputs {
   pipelineMode: PipelineMode;
   includeFinalPass: boolean;
   emissiveSignature: EmissiveSignature;
+  motionPath: VfxMotionPath;
 }
 
 export interface CameraFramingWindow {
@@ -105,6 +124,7 @@ export interface BeatMapContract {
   intro_neutral_pose: NeutralIntroPose;
   intro_neutral_sec: number;
   camera_framing: CameraFramingWindow;
+  motion_path: VfxMotionPath;
   phases: BeatMapPhase[];
 }
 
@@ -194,6 +214,8 @@ export interface EvaluatedVfxFrame {
   scrimOpacity: number;
   isNeutralIntro: boolean;
   neutralToChoreoBlend: number;
+  motionPathProgress: number;
+  subjectNorm: VfxPointNorm;
   cameraOrbitDeg: number;
   cameraDollyMeters: number;
 }

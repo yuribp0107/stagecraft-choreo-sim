@@ -2,16 +2,23 @@ import {
   DEFAULT_SAFE_ZONE_HUD_SPEC,
   evaluateTransitionSdf,
   evaluateVfxFrameState,
+  evaluateVfxMotionPath,
+  isPointInsideFramingWindow,
+  sampleVfxMotionPath,
 } from '../engine/vfxBreakdownEngine.ts';
 import type {
   AuxPassId,
   BeatMapContract,
   EvaluatedVfxFrame,
   SafeZoneHudSpec,
+  VfxMotionPath,
   VfxOrchestratorInputs,
   VfxPassId,
+  VfxPointNorm,
   VfxPreviewLayer,
 } from '../types/vfxBreakdown.ts';
+
+export type MotionHandleId = 'start' | 'control' | 'end';
 
 export interface RenderVfxFrameOptions {
   beatMap: BeatMapContract;
@@ -20,6 +27,9 @@ export interface RenderVfxFrameOptions {
   previewLayer: VfxPreviewLayer;
   showHud: boolean;
   showSocialSafeZone: boolean;
+  showMotionGizmo?: boolean;
+  activeHandle?: MotionHandleId | null;
+  hoveredHandle?: MotionHandleId | null;
   hudSpec?: SafeZoneHudSpec;
 }
 
@@ -57,17 +67,21 @@ function projectPoint(
   h: number,
   orbitDeg: number,
   dollyMeters: number,
+  subjectNorm: VfxPointNorm,
 ): ProjectedJoint {
   const rad = (orbitDeg * Math.PI) / 180;
   const rx = wx * Math.cos(rad) - wz * Math.sin(rad);
   const rz = wx * Math.sin(rad) + wz * Math.cos(rad);
-  const camDist = dollyMeters + rz;
+  // Subtle perspective depth scaling as the technical position moves up/down the frame
+  const depthFactor = 1 + (0.49 - subjectNorm.y) * 0.45;
+  const camDist = dollyMeters * Math.max(0.72, Math.min(1.32, depthFactor)) + rz;
   const focal = h * 0.92;
   const scale = focal / Math.max(1.5, camDist);
-  const horizonY = h * 0.58;
+  const anchorX = subjectNorm.x * w;
+  const anchorY = subjectNorm.y * h + h * 0.09;
   return {
-    x: w * 0.5 + rx * scale,
-    y: horizonY - (wy - 0.55) * scale,
+    x: anchorX + rx * scale,
+    y: anchorY - (wy - 0.55) * scale,
     z: camDist,
   };
 }
@@ -80,11 +94,12 @@ function buildDancerRig(
   introPose: 'T-pose' | 'A-pose',
   orbitDeg: number,
   dollyMeters: number,
+  subjectNorm: VfxPointNorm,
 ): RigPose2D {
   const phase = timeSec * 2.4;
   const spin = Math.sin(phase * 0.65) * 0.35 * blend;
-  const swayX = Math.sin(phase * 0.8) * 0.22 * blend;
-  const bounceY = Math.abs(Math.sin(phase * 1.4)) * 0.08 * blend;
+  const swayX = Math.sin(phase * 0.8) * 0.14 * blend;
+  const bounceY = Math.abs(Math.sin(phase * 1.4)) * 0.07 * blend;
 
   const armDropNeutral = introPose === 'T-pose' ? 0.0 : -0.34;
   const armLHeight = (1 - blend) * armDropNeutral + blend * (0.24 * Math.sin(phase) + 0.12);
@@ -94,7 +109,16 @@ function buildDancerRig(
   const kneeLift = Math.max(0, Math.cos(phase)) * 0.16 * blend;
 
   const p = (wx: number, wy: number, wz: number) =>
-    projectPoint(wx + swayX, wy + bounceY, wz, w, h, orbitDeg + spin * 42, dollyMeters);
+    projectPoint(
+      wx + swayX,
+      wy + bounceY,
+      wz,
+      w,
+      h,
+      orbitDeg + spin * 42,
+      dollyMeters,
+      subjectNorm,
+    );
 
   const pelvis = p(0, 0.96, 0);
   const spine = p(0.03 * blend * Math.sin(phase), 1.18, 0.02 * blend);
@@ -374,6 +398,7 @@ function drawPassContent(
     inputs.subjectAndWardrobe.neutralIntroPose,
     frameState.cameraOrbitDeg,
     frameState.cameraDollyMeters,
+    frameState.subjectNorm,
   );
   const horizonY = h * 0.58;
 
@@ -426,9 +451,11 @@ function drawPassContent(
       ctx.restore();
 
       if (passId === '02_ANIMATION') {
-        const ghostOffsets = [0.16, 0.1, 0.05];
+        const ghostOffsets = [0.24, 0.15, 0.07];
         const ghostAlphas = [0.14, 0.26, 0.42];
         ghostOffsets.forEach((dt, idx) => {
+          const ghostProg = Math.max(0, frameState.motionPathProgress - dt * 0.14);
+          const ghostSubject = evaluateVfxMotionPath(inputs.motionPath, ghostProg);
           const gRig = buildDancerRig(
             w,
             h,
@@ -437,6 +464,7 @@ function drawPassContent(
             inputs.subjectAndWardrobe.neutralIntroPose,
             frameState.cameraOrbitDeg - dt * 6,
             frameState.cameraDollyMeters,
+            ghostSubject,
           );
           drawSkeletonRig(ctx, gRig, '#38BDF8', '#22D3EE', ghostAlphas[idx]);
         });
@@ -674,6 +702,8 @@ function compositeTransitionMask(
         nx,
         ny,
         frameState.transitionProgress,
+        frameState.subjectNorm.x,
+        frameState.subjectNorm.y,
       );
       const idx = (y * w + x) * 4;
       const inv = 1 - revealMask;
@@ -799,6 +829,184 @@ function ensureScratch(canvas: HTMLCanvasElement | null, w: number, h: number): 
   return c;
 }
 
+function drawMotionPathGizmo(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  motionPath: VfxMotionPath,
+  frameState: EvaluatedVfxFrame,
+  activeHandle: MotionHandleId | null,
+  hoveredHandle: MotionHandleId | null,
+): void {
+  const scale = w / 360;
+  const startPx = { x: motionPath.startNorm.x * w, y: motionPath.startNorm.y * h };
+  const ctrlPx = { x: motionPath.controlNorm.x * w, y: motionPath.controlNorm.y * h };
+  const endPx = { x: motionPath.endNorm.x * w, y: motionPath.endNorm.y * h };
+  const currPx = { x: frameState.subjectNorm.x * w, y: frameState.subjectNorm.y * h };
+
+  ctx.save();
+
+  // Central-third technical framing guide (X: 25%-75%, Y: 22%-72%)
+  const startInside = isPointInsideFramingWindow(motionPath.startNorm);
+  const endInside = isPointInsideFramingWindow(motionPath.endNorm);
+  const guideColor =
+    startInside && endInside
+      ? activeHandle
+        ? 'rgba(34, 211, 238, 0.55)'
+        : 'rgba(148, 163, 184, 0.25)'
+      : 'rgba(245, 158, 11, 0.65)';
+  ctx.strokeStyle = guideColor;
+  ctx.lineWidth = 1 * scale;
+  ctx.setLineDash([4 * scale, 4 * scale]);
+  ctx.strokeRect(w * 0.25, h * 0.22, w * 0.5, h * 0.5);
+  ctx.setLineDash([]);
+
+  // Subtle Bézier tangent arms A -- C -- B
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+  ctx.lineWidth = 1 * scale;
+  ctx.setLineDash([3 * scale, 3 * scale]);
+  ctx.beginPath();
+  ctx.moveTo(startPx.x, startPx.y);
+  ctx.lineTo(ctrlPx.x, ctrlPx.y);
+  ctx.lineTo(endPx.x, endPx.y);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Sampled quadratic Bézier trajectory A -> B from pure engine
+  const samples = sampleVfxMotionPath(motionPath, 32);
+  const pathGrad = ctx.createLinearGradient(startPx.x, startPx.y, endPx.x, endPx.y);
+  pathGrad.addColorStop(0, '#22D3EE');
+  pathGrad.addColorStop(0.5, '#10B981');
+  pathGrad.addColorStop(1, '#F59E0B');
+
+  ctx.strokeStyle = pathGrad;
+  ctx.lineWidth = 2.6 * scale;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  samples.forEach((pt, idx) => {
+    const px = pt.x * w;
+    const py = pt.y * h;
+    if (idx === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  });
+  ctx.stroke();
+
+  // Directional chevrons along the trajectory (showing Desde -> Hasta direction clearly)
+  const arrowIndices = [10, 20, 29];
+  for (const idx of arrowIndices) {
+    const prev = samples[idx - 1];
+    const curr = samples[idx];
+    const dx = (curr.x - prev.x) * w;
+    const dy = (curr.y - prev.y) * h;
+    const len = Math.hypot(dx, dy);
+    if (len < 0.5) continue;
+    const angle = Math.atan2(dy, dx);
+    const ax = curr.x * w;
+    const ay = curr.y * h;
+    const headLen = 7.5 * scale;
+    ctx.beginPath();
+    ctx.moveTo(ax, ay);
+    ctx.lineTo(ax - headLen * Math.cos(angle - 0.55), ay - headLen * Math.sin(angle - 0.55));
+    ctx.moveTo(ax, ay);
+    ctx.lineTo(ax - headLen * Math.cos(angle + 0.55), ay - headLen * Math.sin(angle + 0.55));
+    ctx.strokeStyle = idx === 29 ? '#FDE68A' : 'rgba(241, 245, 249, 0.85)';
+    ctx.lineWidth = 2 * scale;
+    ctx.stroke();
+  }
+
+  // Live subject position indicator pulse along path
+  ctx.beginPath();
+  ctx.arc(currPx.x, currPx.y, 4.5 * scale, 0, Math.PI * 2);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fill();
+  ctx.strokeStyle = '#0A0D12';
+  ctx.lineWidth = 1.5 * scale;
+  ctx.stroke();
+
+  // Control Point Handle C (diamond)
+  const cActive = activeHandle === 'control' || hoveredHandle === 'control';
+  const cSize = (cActive ? 8.5 : 6.5) * scale;
+  ctx.save();
+  ctx.translate(ctrlPx.x, ctrlPx.y);
+  ctx.rotate(Math.PI / 4);
+  ctx.fillStyle = cActive ? '#10B981' : '#0D131C';
+  ctx.strokeStyle = '#10B981';
+  ctx.lineWidth = 2 * scale;
+  ctx.fillRect(-cSize / 2, -cSize / 2, cSize, cSize);
+  ctx.strokeRect(-cSize / 2, -cSize / 2, cSize, cSize);
+  ctx.restore();
+
+  // Helper to draw draggable A (Start) and B (End) circular handles + badge
+  const drawEndpointHandle = (
+    px: { x: number; y: number },
+    norm: VfxPointNorm,
+    code: 'A' | 'B',
+    tag: string,
+    color: string,
+    isHighlighted: boolean,
+  ) => {
+    const r = (isHighlighted ? 12.5 : 10.5) * scale;
+    ctx.beginPath();
+    ctx.arc(px.x, px.y, r + 3 * scale, 0, Math.PI * 2);
+    ctx.fillStyle = isHighlighted ? `${color}44` : `${color}22`;
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(px.x, px.y, r, 0, Math.PI * 2);
+    ctx.fillStyle = '#0A0D12';
+    ctx.fill();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = (isHighlighted ? 2.8 : 2.2) * scale;
+    ctx.stroke();
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = `700 ${Math.round(10.5 * scale)}px "JetBrains Mono", monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(code, px.x, px.y + 0.5 * scale);
+
+    // Compact tag pill above handle
+    const pctText = `${tag} ${Math.round(norm.x * 100)}%,${Math.round(norm.y * 100)}%`;
+    ctx.font = `600 ${Math.round(8.5 * scale)}px "JetBrains Mono", monospace`;
+    const pillW = ctx.measureText(pctText).width + 10 * scale;
+    const pillH = 15 * scale;
+    const pillX = Math.max(4 * scale, Math.min(w - pillW - 4 * scale, px.x - pillW / 2));
+    const pillY = Math.max(42 * scale, px.y - r - pillH - 4 * scale);
+
+    ctx.fillStyle = 'rgba(10, 13, 18, 0.88)';
+    ctx.strokeStyle = `${color}AA`;
+    ctx.lineWidth = 1 * scale;
+    ctx.beginPath();
+    ctx.roundRect(pillX, pillY, pillW, pillH, 4 * scale);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = color;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(pctText, pillX + 5 * scale, pillY + pillH / 2 + 0.5 * scale);
+  };
+
+  drawEndpointHandle(
+    startPx,
+    motionPath.startNorm,
+    'A',
+    'DESDE',
+    '#22D3EE',
+    activeHandle === 'start' || hoveredHandle === 'start',
+  );
+  drawEndpointHandle(
+    endPx,
+    motionPath.endNorm,
+    'B',
+    'HASTA',
+    '#F59E0B',
+    activeHandle === 'end' || hoveredHandle === 'end',
+  );
+
+  ctx.restore();
+}
+
 export function renderVfxBreakdownFrame(
   ctx: CanvasRenderingContext2D,
   w: number,
@@ -830,6 +1038,18 @@ export function renderVfxBreakdownFrame(
 
   if (options.showSocialSafeZone) {
     drawSocialSafeZoneOverlay(ctx, w, h);
+  }
+
+  if (options.showMotionGizmo) {
+    drawMotionPathGizmo(
+      ctx,
+      w,
+      h,
+      options.beatMap.motion_path,
+      frameState,
+      options.activeHandle ?? null,
+      options.hoveredHandle ?? null,
+    );
   }
 
   return frameState;

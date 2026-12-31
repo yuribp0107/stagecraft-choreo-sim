@@ -6,10 +6,13 @@ import {
   estimateProxyRenderStats,
   evaluateTransitionSdf,
   evaluateVfxFrameState,
+  evaluateVfxMotionPath,
   generateAllVfxArtifacts,
   generateBeatMap,
   generatePassesManifest,
+  isPointInsideFramingWindow,
   runDeterministicProxyQaAudit,
+  sampleVfxMotionPath,
 } from '../index.ts';
 import type { TransitionType } from '../../types/vfxBreakdown.ts';
 
@@ -152,5 +155,39 @@ describe('VFX Breakdown 9:16 pure engine', () => {
     const hybridManifest = generatePassesManifest(hybridInputs, hybridBeatMap);
     const hybridArtifacts = generateAllVfxArtifacts(hybridInputs, hybridBeatMap, hybridManifest, qa);
     expect(hybridArtifacts.some((a) => a.filename === '02_comfy_workflow.json')).toBe(true);
+  });
+
+  it('tracks technical A (start) -> C (control) -> B (end) motion path deterministically', () => {
+    const base = createDefaultVfxInputs();
+    const customPath = {
+      startNorm: { x: 0.28, y: 0.62 },
+      controlNorm: { x: 0.5, y: 0.34 },
+      endNorm: { x: 0.72, y: 0.42 },
+      easing: 'easeInOutCubic' as const,
+    };
+    const beatMap = generateBeatMap({ ...base, motionPath: customPath });
+
+    // During neutral intro, subject remains strictly anchored at A (startNorm)
+    const introFrame = evaluateVfxFrameState(beatMap, 0.5);
+    expect(introFrame.subjectNorm).toEqual(customPath.startNorm);
+    expect(introFrame.motionPathProgress).toBe(0);
+
+    // At end of timeline, subject reaches B (endNorm)
+    const endFrame = evaluateVfxFrameState(beatMap, beatMap.duration_sec);
+    expect(endFrame.subjectNorm).toEqual(customPath.endNorm);
+    expect(endFrame.motionPathProgress).toBe(1);
+
+    // Midpoint curves upward toward controlNorm
+    const midPt = evaluateVfxMotionPath(customPath, 0.5);
+    expect(midPt.x).toBeCloseTo(0.5, 2);
+    expect(midPt.y).toBeLessThan(0.52);
+
+    const samples = sampleVfxMotionPath(customPath, 16);
+    expect(samples).toHaveLength(17);
+    expect(samples[0]).toEqual(customPath.startNorm);
+    expect(samples[16]).toEqual(customPath.endNorm);
+
+    expect(isPointInsideFramingWindow(customPath.startNorm)).toBe(true);
+    expect(isPointInsideFramingWindow({ x: 0.12, y: 0.5 })).toBe(false);
   });
 });
