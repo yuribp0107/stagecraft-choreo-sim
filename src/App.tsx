@@ -4,12 +4,13 @@ import { analyzeChoreography } from './validator/index.ts';
 import { useChoreoStore } from './store/useChoreoStore.ts';
 import { StageCanvas } from './canvas/StageCanvas.tsx';
 import { TimelineDock } from './timeline/TimelineDock.tsx';
-import { TopToolbar } from './components/TopToolbar.tsx';
+import { TopToolbar, type WorkspaceArm } from './components/TopToolbar.tsx';
 import { PerformerSidebar } from './components/PerformerSidebar.tsx';
 import { InspectorDiagnosticsPanel } from './components/InspectorDiagnosticsPanel.tsx';
 import { JsonProjectDialog } from './components/JsonProjectDialog.tsx';
 import { AudioTimingDialog } from './components/AudioTimingDialog.tsx';
 import { VideoExportDialog } from './components/VideoExportDialog.tsx';
+import { VfxBreakdownWorkspace } from './components/vfx/VfxBreakdownWorkspace.tsx';
 
 export default function App() {
   const project = useChoreoStore((s) => s.project);
@@ -22,6 +23,7 @@ export default function App() {
   const showSafetyRings = useChoreoStore((s) => s.showSafetyRings);
   const showBezierHandles = useChoreoStore((s) => s.showBezierHandles);
 
+  const [activeArm, setActiveArm] = useState<WorkspaceArm>('stage');
   const [jsonDialogOpen, setJsonDialogOpen] = useState(false);
   const [audioDialogOpen, setAudioDialogOpen] = useState(false);
   const [videoDialogOpen, setVideoDialogOpen] = useState(false);
@@ -40,7 +42,7 @@ export default function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (anyDialogOpen) return;
+      if (anyDialogOpen || activeArm !== 'stage') return;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName;
       if (
@@ -79,46 +81,54 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [anyDialogOpen]);
+  }, [anyDialogOpen, activeArm]);
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-[#0A0D12] text-[#F1F5F9]">
       <TopToolbar
+        activeArm={activeArm}
+        onChangeArm={setActiveArm}
         onOpenJsonDialog={() => setJsonDialogOpen(true)}
         onOpenVideoDialog={() => setVideoDialogOpen(true)}
         collisionCount={diagnostics.collisions.length}
       />
 
-      <main className="flex min-h-0 flex-1 overflow-hidden">
-        <PerformerSidebar />
+      {activeArm === 'vfx-breakdown' ? (
+        <VfxBreakdownWorkspace />
+      ) : (
+        <>
+          <main className="flex min-h-0 flex-1 overflow-hidden">
+            <PerformerSidebar />
 
-        <section
-          aria-label="Interactive stage viewport"
-          className="relative flex min-w-0 flex-1 flex-col bg-[#0A0D12]"
-        >
-          <StageCanvas
-            project={project}
-            snapshot={snapshot}
-            trajectories={trajectories}
+            <section
+              aria-label="Interactive stage viewport"
+              className="relative flex min-w-0 flex-1 flex-col bg-[#0A0D12]"
+            >
+              <StageCanvas
+                project={project}
+                snapshot={snapshot}
+                trajectories={trajectories}
+                diagnostics={diagnostics}
+                selectedPerformerId={selectedPerformerId}
+                selectedKeyframeId={selectedKeyframeId}
+                viewMode={viewMode}
+                showGrid={showGrid}
+                showOnionSkin={showOnionSkin}
+                showSafetyRings={showSafetyRings}
+                showBezierHandles={showBezierHandles}
+              />
+            </section>
+
+            <InspectorDiagnosticsPanel snapshot={snapshot} diagnostics={diagnostics} />
+          </main>
+
+          <TimelineDock
             diagnostics={diagnostics}
-            selectedPerformerId={selectedPerformerId}
-            selectedKeyframeId={selectedKeyframeId}
-            viewMode={viewMode}
-            showGrid={showGrid}
-            showOnionSkin={showOnionSkin}
-            showSafetyRings={showSafetyRings}
-            showBezierHandles={showBezierHandles}
+            snapshot={snapshot}
+            onOpenAudioDialog={() => setAudioDialogOpen(true)}
           />
-        </section>
-
-        <InspectorDiagnosticsPanel snapshot={snapshot} diagnostics={diagnostics} />
-      </main>
-
-      <TimelineDock
-        diagnostics={diagnostics}
-        snapshot={snapshot}
-        onOpenAudioDialog={() => setAudioDialogOpen(true)}
-      />
+        </>
+      )}
 
       <JsonProjectDialog open={jsonDialogOpen} onClose={() => setJsonDialogOpen(false)} />
       <AudioTimingDialog open={audioDialogOpen} onClose={() => setAudioDialogOpen(false)} />

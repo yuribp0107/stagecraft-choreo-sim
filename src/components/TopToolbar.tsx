@@ -9,13 +9,18 @@ import {
   Redo2,
   RotateCcw,
   Shield,
+  Sparkles,
   Spline,
   Undo2,
   Video,
 } from 'lucide-react';
 import { useChoreoStore, type OverlayKey } from '../store/useChoreoStore.ts';
 
+export type WorkspaceArm = 'stage' | 'vfx-breakdown';
+
 interface TopToolbarProps {
+  activeArm: WorkspaceArm;
+  onChangeArm: (arm: WorkspaceArm) => void;
   onOpenJsonDialog: () => void;
   onOpenVideoDialog: () => void;
   collisionCount: number;
@@ -34,6 +39,8 @@ const LAYER_TOGGLES: ReadonlyArray<{
 ];
 
 export function TopToolbar({
+  activeArm,
+  onChangeArm,
   onOpenJsonDialog,
   onOpenVideoDialog,
   collisionCount,
@@ -100,6 +107,40 @@ export function TopToolbar({
 
         <span aria-hidden="true" className="h-4 w-px bg-[#243042]" />
 
+        <div
+          role="group"
+          aria-label="Workspace arm"
+          className="flex shrink-0 items-center rounded-md border border-[#243042] bg-[#0D131C] p-0.5"
+        >
+          <button
+            type="button"
+            data-testid="arm-stage-btn"
+            aria-pressed={activeArm === 'stage'}
+            onClick={() => onChangeArm('stage')}
+            className={`cursor-pointer rounded px-2 py-1 text-xs font-medium transition-colors ${
+              activeArm === 'stage'
+                ? 'bg-[#18202C] text-[#F1F5F9]'
+                : 'text-[#94A3B8] hover:text-[#CBD5E1]'
+            }`}
+          >
+            Stage 2D
+          </button>
+          <button
+            type="button"
+            data-testid="arm-vfx-btn"
+            aria-pressed={activeArm === 'vfx-breakdown'}
+            onClick={() => onChangeArm('vfx-breakdown')}
+            className={`flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-xs font-medium transition-colors ${
+              activeArm === 'vfx-breakdown'
+                ? 'bg-[#FF8C24]/20 text-[#FFF3C4]'
+                : 'text-[#94A3B8] hover:text-[#FDE68A]'
+            }`}
+          >
+            <Sparkles className="h-3 w-3 text-[#FF8C24]" aria-hidden="true" />
+            <span>VFX Breakdown 9:16</span>
+          </button>
+        </div>
+
         <input
           type="text"
           aria-label="Project title"
@@ -114,75 +155,79 @@ export function TopToolbar({
               e.currentTarget.blur();
             }
           }}
-          className="w-52 min-w-0 rounded-md border border-transparent bg-transparent px-2 py-1 text-xs font-medium text-[#CBD5E1] transition-colors hover:border-[#243042] hover:bg-[#18202C] focus:border-[#22D3EE] focus:bg-[#18202C] focus:text-[#F1F5F9] focus:outline-none"
+          className="hidden w-44 min-w-0 rounded-md border border-transparent bg-transparent px-2 py-1 text-xs font-medium text-[#CBD5E1] transition-colors hover:border-[#243042] hover:bg-[#18202C] focus:border-[#22D3EE] focus:bg-[#18202C] focus:text-[#F1F5F9] focus:outline-none md:block"
         />
 
-        <span
-          className={`hidden shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium xl:inline-flex ${
-            collisionCount > 0
-              ? 'border-[#EF4444]/40 bg-[#EF4444]/10 text-[#FCA5A5]'
-              : 'border-[#10B981]/35 bg-[#10B981]/10 text-[#6EE7B7]'
-          }`}
-        >
-          {collisionCount > 0 ? (
-            <>
-              <AlertTriangle className="h-3 w-3 text-[#EF4444]" aria-hidden="true" />
-              <span className="font-mono-tabular">
-                {collisionCount} {collisionCount === 1 ? 'Collision' : 'Collisions'}
-              </span>
-            </>
-          ) : (
-            <>
-              <CheckCircle2 className="h-3 w-3 text-[#10B981]" aria-hidden="true" />
-              <span>Stage Clear</span>
-            </>
-          )}
-        </span>
+        {activeArm === 'stage' && (
+          <span
+            className={`hidden shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium xl:inline-flex ${
+              collisionCount > 0
+                ? 'border-[#EF4444]/40 bg-[#EF4444]/10 text-[#FCA5A5]'
+                : 'border-[#10B981]/35 bg-[#10B981]/10 text-[#6EE7B7]'
+            }`}
+          >
+            {collisionCount > 0 ? (
+              <>
+                <AlertTriangle className="h-3 w-3 text-[#EF4444]" aria-hidden="true" />
+                <span className="font-mono-tabular">
+                  {collisionCount} {collisionCount === 1 ? 'Collision' : 'Collisions'}
+                </span>
+              </>
+            ) : (
+              <>
+                <CheckCircle2 className="h-3 w-3 text-[#10B981]" aria-hidden="true" />
+                <span>Stage Clear</span>
+              </>
+            )}
+          </span>
+        )}
       </div>
 
-      {/* View mode & stage layer toggles */}
-      <div className="flex items-center gap-2 overflow-x-auto">
-        <button
-          type="button"
-          data-testid="mirror-view-toggle"
-          aria-pressed={isMirror}
-          onClick={toggleViewMode}
-          title={isMirror ? 'Switch to Audience View' : 'Switch to Mirror (Rehearsal) View'}
-          className={`flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#22D3EE] ${
-            isMirror
-              ? 'border-[#F59E0B]/60 bg-[#F59E0B]/15 text-[#FDE68A]'
-              : 'border-[#243042] bg-[#18202C] text-[#CBD5E1] hover:border-[#334155] hover:text-[#F1F5F9]'
-          }`}
-        >
-          <FlipHorizontal2 className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>{isMirror ? 'Mirror View' : 'Audience View'}</span>
-        </button>
+      {/* View mode & stage layer toggles (Stage 2D arm only) */}
+      {activeArm === 'stage' && (
+        <div className="flex items-center gap-2 overflow-x-auto">
+          <button
+            type="button"
+            data-testid="mirror-view-toggle"
+            aria-pressed={isMirror}
+            onClick={toggleViewMode}
+            title={isMirror ? 'Switch to Audience View' : 'Switch to Mirror (Rehearsal) View'}
+            className={`flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#22D3EE] ${
+              isMirror
+                ? 'border-[#F59E0B]/60 bg-[#F59E0B]/15 text-[#FDE68A]'
+                : 'border-[#243042] bg-[#18202C] text-[#CBD5E1] hover:border-[#334155] hover:text-[#F1F5F9]'
+            }`}
+          >
+            <FlipHorizontal2 className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{isMirror ? 'Mirror View' : 'Audience View'}</span>
+          </button>
 
-        <span aria-hidden="true" className="h-4 w-px shrink-0 bg-[#243042]" />
+          <span aria-hidden="true" className="h-4 w-px shrink-0 bg-[#243042]" />
 
-        <div role="group" aria-label="Stage layers" className="flex shrink-0 items-center gap-1">
-          {LAYER_TOGGLES.map(({ key, label, title, icon: Icon }) => {
-            const active = overlayState[key];
-            return (
-              <button
-                key={key}
-                type="button"
-                aria-pressed={active}
-                title={title}
-                onClick={() => toggleOverlay(key)}
-                className={`flex cursor-pointer items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#22D3EE] ${
-                  active
-                    ? 'border-[#22D3EE]/50 bg-[#22D3EE]/12 text-[#67E8F9]'
-                    : 'border-[#243042] bg-[#0D131C] text-[#94A3B8] hover:border-[#334155] hover:text-[#CBD5E1]'
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-                <span className="hidden lg:inline">{label}</span>
-              </button>
-            );
-          })}
+          <div role="group" aria-label="Stage layers" className="flex shrink-0 items-center gap-1">
+            {LAYER_TOGGLES.map(({ key, label, title, icon: Icon }) => {
+              const active = overlayState[key];
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={active}
+                  title={title}
+                  onClick={() => toggleOverlay(key)}
+                  className={`flex cursor-pointer items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#22D3EE] ${
+                    active
+                      ? 'border-[#22D3EE]/50 bg-[#22D3EE]/12 text-[#67E8F9]'
+                      : 'border-[#243042] bg-[#0D131C] text-[#94A3B8] hover:border-[#334155] hover:text-[#CBD5E1]'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="hidden lg:inline">{label}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* History & project actions */}
       <div className="flex shrink-0 items-center gap-1.5">

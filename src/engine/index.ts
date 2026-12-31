@@ -55,3 +55,20 @@ export {
   type VideoExportPlan,
 } from './videoExportPlan.ts';
 
+export {
+  DEFAULT_SAFE_ZONE_HUD_SPEC,
+  VFX_PASS_DEFINITIONS,
+  createDefaultVfxInputs,
+  generateBeatMap,
+  generatePassesManifest,
+  evaluateHudOutExpoBezier,
+  evaluateVfxFrameState,
+  smoothstep,
+  evaluateTransitionSdf,
+  estimateProxyRenderStats,
+  runDeterministicProxyQaAudit,
+} from './vfxBreakdownEngine.ts';
+
+export { generateAllVfxArtifacts } from './vfxCodeGenerators.ts';
+
+

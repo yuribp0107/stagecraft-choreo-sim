@@ -1,0 +1,58 @@
+{
+  "schema_version": "2.0",
+  "pipeline_mode": "MODE_HYBRID_AI",
+  "description": "ComfyUI Video-to-Video conditioning workflow (Depth + Normal + OpenPose + Temporal Attention) for 09_TEXTURES / 10_FINAL with fixed seed and AUX_SUBJECT_ALPHA isolation.",
+  "fixed_seed": 421907,
+  "profiles": {
+    "draft_proxy": {
+      "width": 540,
+      "height": 960,
+      "fps": 15,
+      "steps": 18,
+      "cfg": 6.5
+    },
+    "master": {
+      "width": 1080,
+      "height": 1920,
+      "fps": 30,
+      "steps": 32,
+      "cfg": 7.0
+    }
+  },
+  "conditioning_channels": [
+    {
+      "name": "depth_controlnet",
+      "source_pass": "07_DEPTH",
+      "strength": 0.92,
+      "start_percent": 0.0,
+      "end_percent": 0.95
+    },
+    {
+      "name": "normal_controlnet",
+      "source_pass": "06_NORMALS",
+      "strength": 0.85,
+      "start_percent": 0.0,
+      "end_percent": 0.9
+    },
+    {
+      "name": "openpose_controlnet",
+      "source_pass": "02_ANIMATION",
+      "strength": 0.88,
+      "start_percent": 0.0,
+      "end_percent": 1.0
+    },
+    {
+      "name": "temporal_attention_optical_flow",
+      "context_length": 16,
+      "context_overlap": 4,
+      "motion_scale": 1.0,
+      "optical_flow_consistency": true
+    }
+  ],
+  "compositing_contract": {
+    "subject_alpha_pass": "AUX_SUBJECT_ALPHA",
+    "floor_reflection_pass": "08_DIFFUSE",
+    "prevent_transition_drift": true,
+    "feather_px": 1.0
+  }
+}
