@@ -188,3 +188,48 @@ select,
 textarea {
   color-scheme: only dark;
 }
+
+/* Native <progress> bar refinement (Modern Web Guidance) */
+progress.studio-progress {
+  appearance: none;
+  -webkit-appearance: none;
+  display: block;
+  inline-size: 100%;
+  block-size: 0.5rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  background-color: var(--bg-elevated);
+  overflow: hidden;
+  accent-color: var(--accent-cyan);
+}
+
+progress.studio-progress::-webkit-progress-bar {
+  background-color: var(--bg-elevated);
+  border-radius: 999px;
+}
+
+progress.studio-progress::-webkit-progress-value {
+  background: linear-gradient(90deg, #06B6D4, #22D3EE);
+  border-radius: 999px;
+  transition: width 120ms ease-out;
+}
+
+progress.studio-progress::-moz-progress-bar {
+  background: linear-gradient(90deg, #06B6D4, #22D3EE);
+  border-radius: 999px;
+}
+
+@keyframes studio-progress-pulse {
+  0%, 100% { opacity: 0.6; }
+  50% { opacity: 1; }
+}
+
+progress.studio-progress:indeterminate {
+  background: linear-gradient(90deg, var(--bg-elevated), #0E4A5C, var(--bg-elevated));
+  animation: studio-progress-pulse 1.2s ease-in-out infinite;
+}
+
+progress.studio-progress:indeterminate::-moz-progress-bar {
+  background: transparent;
+}
+

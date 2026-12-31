@@ -437,6 +437,13 @@ export function validateChoreographyProject(input: unknown): SchemaValidationRes
           if (rawItem.name !== undefined && !isNonEmptyString(rawItem.name)) {
             errors.push(`${itemPath}.name must be a non-empty string when provided.`);
           }
+          if (
+            rawItem.source !== undefined &&
+            rawItem.source !== 'manual' &&
+            rawItem.source !== 'mocap'
+          ) {
+            errors.push(`${itemPath}.source must be "manual" or "mocap" when provided.`);
+          }
           const validatedPose = validateBodyPose(rawItem.pose, `${itemPath}.pose`, errors);
           if (
             isNonEmptyString(rawItem.id) &&
@@ -444,6 +451,9 @@ export function validateChoreographyProject(input: unknown): SchemaValidationRes
             rawItem.timeSec >= 0 &&
             typeof rawItem.easing === 'string' &&
             VALID_EASINGS.has(rawItem.easing as EasingType) &&
+            (rawItem.source === undefined ||
+              rawItem.source === 'manual' ||
+              rawItem.source === 'mocap') &&
             validatedPose
           ) {
             items.push({
@@ -451,6 +461,9 @@ export function validateChoreographyProject(input: unknown): SchemaValidationRes
               timeSec: rawItem.timeSec,
               easing: rawItem.easing as EasingType,
               ...(isNonEmptyString(rawItem.name) ? { name: rawItem.name } : {}),
+              ...(rawItem.source === 'manual' || rawItem.source === 'mocap'
+                ? { source: rawItem.source }
+                : {}),
               pose: validatedPose,
             });
           }

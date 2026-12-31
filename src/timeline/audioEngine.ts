@@ -193,6 +193,74 @@ export class ChoreoAudioEngine {
     return loaded;
   }
 
+  async loadAudioFromVideoFile(
+    file: File,
+    opts?: { trimStartSec?: number; trimEndSec?: number; insertAtSec?: number },
+  ): Promise<AudioTrackRecord> {
+    const MAX_BYTES = 250 * 1024 * 1024;
+    if (file.size > MAX_BYTES) {
+      throw new Error(
+        'El video supera los 250 MB y extraer el audio podría agotar la memoria del navegador. Recórtalo o usa un archivo más liviano.',
+      );
+    }
+
+    const ctx = this.ensureContext();
+    if (!ctx) {
+      throw new Error('La decodificación de audio no está disponible en este navegador.');
+    }
+
+    let decoded: AudioBuffer;
+    try {
+      const arrayBuffer = await file.arrayBuffer();
+      decoded = await ctx.decodeAudioData(arrayBuffer.slice(0));
+    } catch {
+      throw new Error(
+        'No se pudo decodificar la pista de audio del video (formato no soportado por este navegador o video sin audio).',
+      );
+    }
+
+    const trimStart = Math.max(0, Math.min(opts?.trimStartSec ?? 0, decoded.duration));
+    const trimEnd = Math.max(trimStart, Math.min(opts?.trimEndSec ?? decoded.duration, decoded.duration));
+    const insertAt = Math.max(0, opts?.insertAtSec ?? 0);
+
+    let finalBuffer = decoded;
+    if (trimStart > 0.02 || trimEnd < decoded.duration - 0.05 || insertAt > 0.02) {
+      const sr = decoded.sampleRate;
+      const startFrame = Math.min(decoded.length, Math.floor(trimStart * sr));
+      const endFrame = Math.max(startFrame + 1, Math.min(decoded.length, Math.ceil(trimEnd * sr)));
+      const sliceLen = Math.max(1, endFrame - startFrame);
+      const padFrames = Math.floor(insertAt * sr);
+      const totalLen = padFrames + sliceLen;
+
+      const aligned = ctx.createBuffer(decoded.numberOfChannels, totalLen, sr);
+      for (let ch = 0; ch < decoded.numberOfChannels; ch++) {
+        const src = decoded.getChannelData(ch);
+        const dst = aligned.getChannelData(ch);
+        dst.set(src.subarray(startFrame, startFrame + sliceLen), padFrames);
+      }
+      finalBuffer = aligned;
+    }
+
+    const mono = mixDownToMono(finalBuffer);
+    const peaks = computePeaksFromSamples(mono, WAVEFORM_BUCKET_COUNT);
+    const analysis = analyzeAudioBeats(mono, finalBuffer.sampleRate);
+
+    const record: AudioTrackRecord = {
+      id: generateTrackId('vid-audio'),
+      fileName: file.name,
+      source: 'upload',
+      durationSec: finalBuffer.duration,
+      peaks,
+      analysis,
+    };
+
+    this.stop();
+    this.tracks.set(record.id, { record, buffer: finalBuffer });
+    this.activeTrackId = record.id;
+    this.notify();
+    return record;
+  }
+
   loadRehearsalTrack(preset: RehearsalTrackPreset): AudioTrackRecord {
     // Reuse existing preset instance if already added
     for (const entry of this.tracks.values()) {

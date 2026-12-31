@@ -75,6 +75,16 @@ function generateId(prefix: string): string {
   return `${prefix}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+export interface ApplyCapturedPoseTrackInput {
+  performerIds: string[];
+  keyframes: ReadonlyArray<{ timeSec: number; pose: BodyPose; name?: string }>;
+  startTimeSec: number;
+  endTimeSec: number;
+  mirror?: boolean;
+  extendProjectDuration?: boolean;
+  audioPatch?: Partial<AudioConfig>;
+}
+
 export interface ChoreoStoreState {
   project: ChoreographyProject;
   past: ChoreographyProject[];
@@ -171,6 +181,7 @@ export interface ChoreoStoreState {
   copyBodyPose: (pose: BodyPose) => void;
   pasteBodyPose: (performerId: string, timeSec: number) => void;
   resetPerformerPoseToNeutral: (performerId: string, timeSec: number) => void;
+  applyCapturedPoseTrack: (input: ApplyCapturedPoseTrackInput) => void;
 
   // Cyclic dance step clip actions
   addDanceStepClip: (
@@ -879,6 +890,157 @@ export const useChoreoStore = create<ChoreoStoreState>((set, get) => ({
     set({
       past: pushPast(state.past, state.project),
       future: [],
+      project: nextProject,
+    });
+  },
+
+  applyCapturedPoseTrack: (input) => {
+    const state = get();
+    if (input.keyframes.length === 0) return;
+
+    const existingPerformerIds = new Set(state.project.performers.map((p) => p.id));
+    const targetIds = Array.from(new Set(input.performerIds)).filter((id) =>
+      existingPerformerIds.has(id),
+    );
+    if (targetIds.length === 0) return;
+
+    const safeStart = Number(Math.max(0, input.startTimeSec).toFixed(3));
+    const maxRelTime = input.keyframes.reduce((acc, item) => Math.max(acc, item.timeSec), 0);
+    const safeEnd = Number(Math.max(safeStart, input.endTimeSec, safeStart + maxRelTime).toFixed(3));
+    const targetSet = new Set(targetIds);
+
+    // 1. Clear bodyPose on Stage 2D keyframes inside [safeStart, safeEnd] for target performers
+    let nextKeyframes = state.project.keyframes.map((kf) => {
+      if (kf.timeSec < safeStart - 1e-3 || kf.timeSec > safeEnd + 1e-3) return kf;
+      let changed = false;
+      const nextPoses: Record<string, PerformerPose> = { ...kf.poses };
+      for (const pid of targetIds) {
+        const cur = nextPoses[pid];
+        if (!cur || !cur.bodyPose) continue;
+        changed = true;
+        const { bodyPose: _removed, ...rest } = cur;
+        nextPoses[pid] = rest;
+      }
+      return changed ? { ...kf, poses: nextPoses } : kf;
+    });
+
+    // Optional project duration extension with a hold keyframe at safeEnd
+    const lastKf = nextKeyframes[nextKeyframes.length - 1];
+    if (input.extendProjectDuration !== false && lastKf && safeEnd > lastKf.timeSec + 0.05) {
+      const holdPoses: Record<string, PerformerPose> = {};
+      for (const p of state.project.performers) {
+        const src = lastKf.poses[p.id] ?? {
+          x: 0,
+          y: state.project.stage.depthMeters / 2,
+          facingDeg: 0,
+        };
+        holdPoses[p.id] = {
+          x: src.x,
+          y: src.y,
+          facingDeg: src.facingDeg,
+          ...(!targetSet.has(p.id) && src.bodyPose
+            ? { bodyPose: cloneBodyPose(src.bodyPose) }
+            : {}),
+        };
+      }
+      nextKeyframes = sortKeyframes([
+        ...nextKeyframes,
+        {
+          id: generateId('kf'),
+          name: 'Fin Mocap',
+          timeSec: Number(safeEnd.toFixed(2)),
+          easing: 'linear',
+          poses: holdPoses,
+        },
+      ]);
+    }
+
+    // 2. Replace poseTracks inside [safeStart, safeEnd] with linear mocap entries
+    const nextPoseTracks: Record<string, BodyPoseKeyframe[]> = {
+      ...(state.project.poseTracks ?? {}),
+    };
+    for (const pid of targetIds) {
+      const kept = (nextPoseTracks[pid] ?? []).filter(
+        (entry) => entry.timeSec < safeStart - 1e-3 || entry.timeSec > safeEnd + 1e-3,
+      );
+      const inserted: BodyPoseKeyframe[] = input.keyframes.map((item, idx) => {
+        const clamped = clampBodyPose(item.pose);
+        const finalPose = input.mirror ? clampBodyPose(mirrorBodyPose(clamped)) : clamped;
+        return {
+          id: generateId('mocap'),
+          timeSec: Number((safeStart + Math.max(0, item.timeSec)).toFixed(3)),
+          easing: 'linear',
+          source: 'mocap',
+          name: item.name ?? `Mocap ${idx + 1}`,
+          pose: finalPose,
+        };
+      });
+      nextPoseTracks[pid] = [...kept, ...inserted].sort((a, b) => a.timeSec - b.timeSec);
+    }
+
+    // 3. Trim/split overlapping stepClips using existing addDanceStepClip rules
+    let nextStepClips: Record<string, DanceStepClip[]> | undefined;
+    if (state.project.stepClips) {
+      const copy: Record<string, DanceStepClip[]> = { ...state.project.stepClips };
+      for (const pid of targetIds) {
+        const existing = copy[pid];
+        if (!existing || existing.length === 0) continue;
+        const trimmed: DanceStepClip[] = [];
+        for (const clip of existing) {
+          if (clip.endTimeSec <= safeStart + 0.001 || clip.startTimeSec >= safeEnd - 0.001) {
+            trimmed.push(clip);
+            continue;
+          }
+          if (clip.startTimeSec < safeStart - 0.24) {
+            trimmed.push({
+              ...clip,
+              endTimeSec: safeStart,
+            });
+          }
+          if (clip.endTimeSec > safeEnd + 0.24) {
+            trimmed.push({
+              ...clip,
+              id: clip.startTimeSec < safeStart - 0.24 ? generateId('step') : clip.id,
+              startTimeSec: safeEnd,
+            });
+          }
+        }
+        if (trimmed.length > 0) {
+          trimmed.sort((a, b) => a.startTimeSec - b.startTimeSec);
+          copy[pid] = trimmed;
+        } else {
+          delete copy[pid];
+        }
+      }
+      nextStepClips = Object.keys(copy).length > 0 ? copy : undefined;
+    }
+
+    // 4. Audio metadata & loop bounds (never auto-changes BPM/offset unless explicitly provided)
+    const nextLastKfTime = nextKeyframes[nextKeyframes.length - 1]?.timeSec ?? safeEnd;
+    const nextAudio: AudioConfig = {
+      ...state.project.audio,
+      ...(input.audioPatch ?? {}),
+      loopEndSec: Math.max(
+        state.project.audio.loopEndSec,
+        nextLastKfTime,
+        input.audioPatch?.durationSec ?? 0,
+      ),
+    };
+
+    const nextProject: ChoreographyProject = {
+      ...state.project,
+      keyframes: nextKeyframes,
+      audio: nextAudio,
+      poseTracks: nextPoseTracks,
+    };
+    if (nextStepClips) nextProject.stepClips = nextStepClips;
+    else delete nextProject.stepClips;
+
+    set({
+      past: pushPast(state.past, state.project),
+      future: [],
+      currentTimeSec: safeStart,
+      isPlaying: false,
       project: nextProject,
     });
   },

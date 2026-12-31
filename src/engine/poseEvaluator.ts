@@ -31,6 +31,7 @@ export interface PoseTimelineNode {
   timeSec: number;
   easing: EasingType;
   source: 'stage-keyframe' | 'pose-track';
+  origin?: 'manual' | 'mocap';
   name: string;
   pose: BodyPose;
 }
@@ -65,6 +66,7 @@ export function collectPerformerPoseNodes(
     timeSec: entry.timeSec,
     easing: entry.easing,
     source: 'pose-track',
+    ...(entry.source ? { origin: entry.source } : {}),
     name: entry.name ?? entry.pose.presetName ?? 'Pose intermedia',
     pose: entry.pose,
   }));
@@ -91,7 +93,7 @@ function smoothEdge(t: number): number {
 /**
  * Pure, stateless, deterministic evaluator for a performer's articulated body pose at timeSec.
  * Evaluates Stage 2D keyframe poses + intermediate poseTracks, then overlays active BPM-synced
- * stepClips (or subtle directional auto-walk when moving freely without a clip).
+ * stepClips (or subtle directional auto-walk when moving freely outside mocap spans and clips).
  */
 export function evaluatePerformerBodyPoseAtTime(
   project: ChoreographyProject,
@@ -103,12 +105,20 @@ export function evaluatePerformerBodyPoseAtTime(
   const nodes = collectPerformerPoseNodes(project, performerId);
 
   let basePose: BodyPose;
+  let inMocapSpan = false;
   if (nodes.length === 0) {
     basePose = createNeutralBodyPose();
   } else if (nodes.length === 1 || safeTime <= nodes[0].timeSec) {
     basePose = cloneBodyPose(nodes[0].pose);
+    if (nodes[0].origin === 'mocap' && Math.abs(safeTime - nodes[0].timeSec) <= 0.15) {
+      inMocapSpan = true;
+    }
   } else if (safeTime >= nodes[nodes.length - 1].timeSec) {
-    basePose = cloneBodyPose(nodes[nodes.length - 1].pose);
+    const lastNode = nodes[nodes.length - 1];
+    basePose = cloneBodyPose(lastNode.pose);
+    if (lastNode.origin === 'mocap' && Math.abs(safeTime - lastNode.timeSec) <= 0.15) {
+      inMocapSpan = true;
+    }
   } else {
     let idx = 0;
     for (let i = 0; i < nodes.length - 1; i++) {
@@ -119,6 +129,9 @@ export function evaluatePerformerBodyPoseAtTime(
     }
     const nodeA = nodes[idx];
     const nodeB = nodes[idx + 1];
+    if (nodeA.origin === 'mocap' && nodeB.origin === 'mocap') {
+      inMocapSpan = true;
+    }
     const span = nodeB.timeSec - nodeA.timeSec;
     const u = span > 1e-9 ? clamp01((safeTime - nodeA.timeSec) / span) : 1;
     const s = evaluateEasing(nodeA.easing, u);
@@ -158,7 +171,7 @@ export function evaluatePerformerBodyPoseAtTime(
     );
     bodyPose = blendStepOverBasePose(basePose, stepPose, smoothWeight);
     activeStepName = getDanceStepPresetMeta(activeClip.presetId).name;
-  } else if (motionContext && motionContext.speedMs > 0.15) {
+  } else if (!inMocapSpan && motionContext && motionContext.speedMs > 0.15) {
     let nearestNodeDist = Infinity;
     for (const node of nodes) {
       const dist = Math.abs(node.timeSec - safeTime);

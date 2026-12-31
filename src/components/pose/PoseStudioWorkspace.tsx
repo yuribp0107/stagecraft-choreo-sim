@@ -3,6 +3,7 @@ import {
   Activity,
   ClipboardCopy,
   ClipboardPaste,
+  Film,
   FlipHorizontal2,
   Plus,
   RotateCcw,
@@ -32,6 +33,7 @@ import { PoseThumbnailSvg } from './PoseThumbnailSvg.tsx';
 
 interface PoseStudioWorkspaceProps {
   snapshot: FrameSnapshot;
+  onOpenMocapDialog?: () => void;
 }
 
 type RightLibraryTab = 'poses' | 'steps' | 'body';
@@ -89,7 +91,7 @@ function BodySlider({
 
 const CYCLE_BEAT_OPTIONS: ReadonlyArray<number> = [1, 2, 4, 8];
 
-export function PoseStudioWorkspace({ snapshot }: PoseStudioWorkspaceProps) {
+export function PoseStudioWorkspace({ snapshot, onOpenMocapDialog }: PoseStudioWorkspaceProps) {
   const project = useChoreoStore((s) => s.project);
   const currentTimeSec = useChoreoStore((s) => s.currentTimeSec);
   const selectedPerformerId = useChoreoStore((s) => s.selectedPerformerId);
@@ -379,12 +381,14 @@ export function PoseStudioWorkspace({ snapshot }: PoseStudioWorkspaceProps) {
                         </span>
                         <span
                           className={`rounded px-1 text-[8.5px] font-medium ${
-                            isTrack
-                              ? 'bg-[#A855F7]/15 text-[#D8B4FE]'
-                              : 'bg-[#22D3EE]/12 text-[#67E8F9]'
+                            node.origin === 'mocap'
+                              ? 'bg-[#38BDF8]/15 text-[#7DD3FC]'
+                              : isTrack
+                                ? 'bg-[#A855F7]/15 text-[#D8B4FE]'
+                                : 'bg-[#22D3EE]/12 text-[#67E8F9]'
                           }`}
                         >
-                          {isTrack ? 'Pose' : 'Formación'}
+                          {node.origin === 'mocap' ? 'Mocap' : isTrack ? 'Pose' : 'Formación'}
                         </span>
                       </span>
                     </button>
@@ -618,6 +622,18 @@ export function PoseStudioWorkspace({ snapshot }: PoseStudioWorkspaceProps) {
               <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Neutra</span>
             </button>
+
+            {onOpenMocapDialog && (
+              <button
+                type="button"
+                data-testid="pose-studio-mocap-btn"
+                onClick={onOpenMocapDialog}
+                className="flex cursor-pointer items-center gap-1 rounded-md border border-[#38BDF8]/50 bg-[#38BDF8]/12 px-2 py-1 text-xs font-medium text-[#7DD3FC] transition-colors hover:border-[#38BDF8]/80 hover:bg-[#38BDF8]/20"
+              >
+                <Film className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Video → Pose</span>
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
@@ -1019,8 +1035,14 @@ export function PoseStudioWorkspace({ snapshot }: PoseStudioWorkspaceProps) {
                           <BodySlider
                             label="Giro cuerpo (Spin)"
                             value={activePose.rootYawDeg}
-                            min={-180}
-                            max={180}
+                            min={-Math.min(
+                              1800,
+                              Math.max(360, Math.ceil(Math.abs(activePose.rootYawDeg) / 360) * 360),
+                            )}
+                            max={Math.min(
+                              1800,
+                              Math.max(360, Math.ceil(Math.abs(activePose.rootYawDeg) / 360) * 360),
+                            )}
                             step={1}
                             unit="°"
                             onStartBatch={beginHistoryBatch}

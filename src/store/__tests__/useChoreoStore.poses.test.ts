@@ -152,4 +152,73 @@ describe('useChoreoStore pose preservation and Pose Studio actions', () => {
     expect(afterClip.startTimeSec).toBeCloseTo(beforeClip.startTimeSec * 2, 2);
     expect(afterClip.endTimeSec).toBeCloseTo(beforeClip.endTimeSec * 2, 2);
   });
+
+  it('applies captured mocap poseTracks atomically, clears stage bodyPose in span, trims stepClips, extends duration, and reverts in 1 undo', () => {
+    const store = useChoreoStore.getState();
+    store.resetToDemo();
+    const initialSnapshot = JSON.stringify(useChoreoStore.getState().project);
+    const pastBefore = useChoreoStore.getState().past.length;
+    const origKf4 = useChoreoStore.getState().project.keyframes.find((k) => k.id === 'kf-3')!;
+    expect(origKf4.timeSec).toBe(8);
+    expect(origKf4.poses.p1.bodyPose).toBeDefined();
+
+    const capturedPoseA = {
+      ...createNeutralBodyPose(),
+      torsoTiltDeg: 15,
+      rootYawDeg: 420,
+      presetName: 'Mocap A',
+    };
+    const capturedPoseB = {
+      ...createNeutralBodyPose(),
+      torsoLeanDeg: 20,
+      rootYawDeg: 720,
+      presetName: 'Mocap B',
+    };
+
+    // Apply from t=7.0 to t=14.0 (overlaps kf-3 at 8.0, p1 stepClip 8.5..11.5, and extends past 12.0)
+    store.applyCapturedPoseTrack({
+      performerIds: ['p1'],
+      keyframes: [
+        { timeSec: 0, pose: capturedPoseA, name: 'Mocap 1' },
+        { timeSec: 7.0, pose: capturedPoseB, name: 'Mocap 2' },
+      ],
+      startTimeSec: 7.0,
+      endTimeSec: 14.0,
+      extendProjectDuration: true,
+      audioPatch: { fileName: 'clip.mp4', durationSec: 14.0 },
+    });
+
+    const next = useChoreoStore.getState();
+    expect(next.past.length).toBe(pastBefore + 1);
+
+    // Stage keyframe inside [7, 14] loses bodyPose for p1 only, keeping x/y/facingDeg
+    const kfAt8 = next.project.keyframes.find((k) => k.id === 'kf-3')!;
+    expect(kfAt8.poses.p1.x).toBe(origKf4.poses.p1.x);
+    expect(kfAt8.poses.p1.y).toBe(origKf4.poses.p1.y);
+    expect(kfAt8.poses.p1.facingDeg).toBe(origKf4.poses.p1.facingDeg);
+    expect(kfAt8.poses.p1.bodyPose).toBeUndefined();
+    expect(kfAt8.poses.p2.bodyPose).toBeDefined();
+
+    // Extended hold keyframe appended at 14.0
+    expect(next.project.keyframes[next.project.keyframes.length - 1].timeSec).toBe(14);
+    expect(next.project.keyframes[next.project.keyframes.length - 1].name).toBe('Fin Mocap');
+
+    // Mocap entries inserted with linear easing, source: 'mocap', and unwrapped >360° yaw
+    const mocapEntries = (next.project.poseTracks?.p1 ?? []).filter((e) => e.source === 'mocap');
+    expect(mocapEntries).toHaveLength(2);
+    expect(mocapEntries[0].easing).toBe('linear');
+    expect(mocapEntries[0].pose.rootYawDeg).toBe(420);
+    expect(mocapEntries[1].pose.rootYawDeg).toBe(720);
+
+    // Overlapping p1 stepClip (8.5..11.5) removed while earlier clip (4.25..5.75) stays intact
+    expect(next.project.stepClips?.p1?.map((c) => c.id)).toEqual(['demo-step-p1-1']);
+
+    // Audio metadata updated without changing BPM
+    expect(next.project.audio.fileName).toBe('clip.mp4');
+    expect(next.project.audio.bpm).toBe(120);
+
+    // Single undo reverts everything identically
+    store.undo();
+    expect(JSON.stringify(useChoreoStore.getState().project)).toBe(initialSnapshot);
+  });
 });

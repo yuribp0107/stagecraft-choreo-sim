@@ -70,7 +70,9 @@ describe('schema validator', () => {
       expect(sortedRes.project.poseTracks?.p1.map((n) => n.id)).toEqual(['early', 'late']);
     }
 
-    const bad = createDemoChoreography();
+    const bad = JSON.parse(JSON.stringify(createDemoChoreography())) as ReturnType<
+      typeof createDemoChoreography
+    >;
     bad.keyframes[0].poses.p1.bodyPose!.footL.y = -2;
     (bad as { stepClips: unknown }).stepClips = {
       p1: [
@@ -90,6 +92,24 @@ describe('schema validator', () => {
       expect(badRes.errors.some((e) => e.includes('footL.y'))).toBe(true);
       expect(badRes.errors.some((e) => e.includes('presetId'))).toBe(true);
       expect(badRes.errors.some((e) => e.includes('endTimeSec'))).toBe(true);
+    }
+  });
+
+  it('validates optional source tag on poseTracks keyframes', () => {
+    const demo = createDemoChoreography();
+    demo.poseTracks!.p1[0] = { ...demo.poseTracks!.p1[0], source: 'mocap' };
+    const okRes = validateChoreographyProject(JSON.parse(JSON.stringify(demo)));
+    expect(okRes.ok).toBe(true);
+    if (okRes.ok) {
+      expect(okRes.project.poseTracks?.p1[0].source).toBe('mocap');
+    }
+
+    const bad = createDemoChoreography();
+    (bad.poseTracks!.p1[0] as { source?: string }).source = 'unknown';
+    const errRes = validateChoreographyProject(bad);
+    expect(errRes.ok).toBe(false);
+    if (!errRes.ok) {
+      expect(errRes.errors.some((e) => e.includes('.source'))).toBe(true);
     }
   });
 });

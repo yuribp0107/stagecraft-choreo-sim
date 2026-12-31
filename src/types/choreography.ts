@@ -96,7 +96,7 @@ export interface BodyPose {
   /** Head lateral tilt deg (-35..35) and turn deg (-60..60). */
   headTiltDeg: number;
   headTurnDeg: number;
-  /** Extra local spin/yaw offset in deg (-360..360) independent of Stage 2D facingDeg. */
+  /** Extra local spin/yaw offset in deg (-1800..1800) independent of Stage 2D facingDeg. */
   rootYawDeg: number;
   /** Shoulder-anchored torso-local hand targets (meters). */
   handL: Vec3Meters;
@@ -120,6 +120,8 @@ export interface BodyPoseKeyframe {
   timeSec: number;
   easing: EasingType;
   name?: string;
+  /** Optional origin tag; omitted or 'manual' for hand-authored poses, 'mocap' for captured pose tracks. */
+  source?: 'manual' | 'mocap';
   pose: BodyPose;
 }
 
